@@ -92,6 +92,7 @@ func auditHasURL(c auditContext, j auditJob) bool {
 }
 
 type auditPipelineDeps struct {
+	Resolve func(context.Context, string) (string, error)
 	Fetch   func(context.Context, string) ([]byte, error)
 	Inspect func(context.Context, string) (auditInspection, error)
 	Review  func(context.Context, auditInspection, auditContext) (auditReport, error)
@@ -107,8 +108,7 @@ func auditPackageSupported(b []byte, rawURL string) bool {
 	if err != nil || len(b) == 0 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return false
 	}
-	ext := strings.ToLower(filepath.Ext(u.Path))
-	if ext != ".gd" && ext != ".gdscript" {
+	if !auditSourceExtension(u.Path) {
 		return false
 	}
 	t := strings.ToLower(strings.TrimSpace(string(b)))
@@ -131,7 +131,18 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 		_, e := a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='failed',error=?,next_check_at=? WHERE id=?`, message, time.Now().Add(auditCheckLifetime).Unix(), j.ID)
 		return e
 	}
-	b, err := deps.Fetch(ctx, j.URL)
+	resolved := j.URL
+	if deps.Resolve != nil {
+		resolved, err = deps.Resolve(ctx, j.URL)
+		if err != nil {
+			var selection *auditResolutionError
+			if errors.As(err, &selection) {
+				return fail(selection.Error())
+			}
+			return fail("Download resolution failed. The source will be checked again.")
+		}
+	}
+	b, err := deps.Fetch(ctx, resolved)
 	if err != nil {
 		return fail("Download unavailable or blocked. No current review established.")
 	}
@@ -141,8 +152,8 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	if _, err = a.db.ExecContext(ctx, `UPDATE audit_jobs SET sha256=?,checked_at=?,report_json='',error='' WHERE id=?`, hash, checked, j.ID); err != nil {
 		return err
 	}
-	if !auditPackageSupported(b, j.URL) {
-		return fail("Download is not a supported package or direct source file. A direct PCK, ZIP or GDScript download is required.")
+	if !auditPackageSupported(b, resolved) {
+		return fail("Download needs a direct package or source link (PCK, ZIP, GDScript or Python). Webpages and media previews cannot be reviewed as code.")
 	}
 	temp, err := os.MkdirTemp("", "he-pipeline-")
 	if err != nil {
@@ -193,6 +204,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 		return fail("Saved review failed evidence validation.")
 	}
 	verified.MetadataCurrent = r.ContextSHA256 == auditContextHash(c)
+	verified.ResolvedURL = resolved
 	encoded, err := json.Marshal(verified)
 	if err != nil {
 		return err
@@ -204,7 +216,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 }
 
 func (a *app) applyAuditMetadata(ctx context.Context, j auditJob, r auditReport) error {
-	if r.State != "no_findings" || len(r.Issues) != 0 || r.Result == nil || !r.MetadataCurrent || len(r.Context.Listing.Downloads) != 1 {
+	if r.State != "no_findings" || len(r.Issues) != 0 || r.Result == nil || r.MetadataError != "" || !r.MetadataCurrent || len(r.Context.Listing.Downloads) != 1 {
 		return nil
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -275,10 +287,10 @@ func auditPipelineLock(dir string) (func(), error) {
 	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
-// Earlier versions marked local input-size rejections as generic failures.
-// Recheck only proven uncharged reports, whose cached outcome now publishes as
-// incomplete. Never clear an attempt or retry a paid call.
-func (a *app) queueAuditPreflightReports(ctx context.Context, cache string) error {
+// Recheck proven uncharged input rejections and security-valid cached output
+// held only for invalid metadata. Preserve every original attempt and paid
+// report; these recoveries cannot dispatch another call for the same bytes.
+func (a *app) queueRecoverableAuditReports(ctx context.Context, cache string) error {
 	rows, err := a.db.QueryContext(ctx, auditJobSelect+`WHERE state='failed' AND sha256<>'' AND error='Review could not be validated or completed. Paid attempts are retained; no automatic retry is made for the same bytes.'`)
 	if err != nil {
 		return err
@@ -302,8 +314,17 @@ func (a *app) queueAuditPreflightReports(ctx context.Context, cache string) erro
 			continue
 		}
 		var r auditReport
-		if auditReadJSON(filepath.Join(cache, j.SHA256, "report.json"), &r) != nil || r.SHA256 != j.SHA256 || !auditLegacyInputRejection(r) {
+		if auditReadJSON(filepath.Join(cache, j.SHA256, "report.json"), &r) != nil || r.SHA256 != j.SHA256 {
 			continue
+		}
+		if !auditLegacyInputRejection(r) {
+			var in auditInspection
+			if auditReadJSON(filepath.Join(cache, j.SHA256, "inspection.json"), &in) != nil {
+				continue
+			}
+			if _, ok := recoverAuditEditorial(filepath.Join(cache, j.SHA256), in, r); !ok {
+				continue
+			}
 		}
 		if _, err := a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='pending',next_check_at=0 WHERE id=? AND state='failed' AND sha256=?`, j.ID, j.SHA256); err != nil {
 			return err
@@ -392,13 +413,11 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	if *queueOnly {
 		return json.NewEncoder(out).Encode(map[string]any{"queued": true, "model_calls": 0})
 	}
-	// Avoid starting work while ingestion owns the shared ledger workflow. A busy
-	// poll leaves jobs pending rather than failing them for a full day.
-	unlockIngest, err := a.ingestionLock()
-	if err != nil {
+	if err = a.queueNewDownloadFormats(ctx); err != nil {
 		return err
 	}
-	defer unlockIngest()
+	// The audit worker has its own exclusive lock. API reservations are atomic
+	// across processes, so polling can continue while a model or Modal is busy.
 	// With the exclusive worker lock, any prior running row was interrupted.
 	if _, err = db.ExecContext(ctx, `UPDATE audit_jobs SET state='failed',error='Worker interrupted; review coverage is incomplete.',next_check_at=? WHERE state='running'`, time.Now().Add(auditCheckLifetime).Unix()); err != nil {
 		return err
@@ -408,13 +427,14 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	client.reasoning, client.maxOutput = "xhigh", 24000
+	client.auditLineIDs = true
 	client.client.Timeout = 8 * time.Minute
 	client.client.Transport.(*http.Transport).ResponseHeaderTimeout = 8 * time.Minute
 	cache := filepath.Join(dir, "audits", "pipeline-sol-xhigh-v1")
-	if err = a.queueAuditPreflightReports(ctx, cache); err != nil {
+	if err = a.queueRecoverableAuditReports(ctx, cache); err != nil {
 		return err
 	}
-	deps := auditPipelineDeps{Fetch: fetchAuditPackage}
+	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload}
 	deps.Inspect = func(ctx context.Context, file string) (auditInspection, error) {
 		// Once paid, freeze the inspection/recovery evidence as well as the bytes.
 		b, err := auditReadFile(file, auditMaxPackage)

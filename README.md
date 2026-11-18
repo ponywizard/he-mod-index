@@ -305,6 +305,9 @@ The poller watches matching `/mlp/` catalog subjects, persists `current_thread`,
 keeps watching predecessor threads, and collects their final archive posts.
 On rollover it also searches for intermediate archived threads missed during
 downtime. Requests are at least one second apart and use `If-Modified-Since`.
+Archive failures retain a durable discovery checkpoint and active thread watches,
+while collection/processing continues on available threads. A live API response
+marked archived closes its watch after its final posts are saved.
 A data-directory lock prevents overlapping CLI and background ingestion.
 `ingest poll --owner 123` runs one cycle manually. The current-thread link still
 updates if later model work hits its budget. Raise the cumulative budget
@@ -723,11 +726,17 @@ DATA_DIR=/path/to/existing/data ./he-mod-index audit process --limit 1 --budget 
 The worker uses the same ingestion usage ledger and **$20 cumulative OpenAI cap**.
 Modal's existing persistent cache/ledger retains the **$15 UTC-month cap**. Reuse
 the same production recovery cache; do not run a separate local live ledger after
-moving it to the server. One worker runs at a time. It coordinates with ingestion
-through the existing lock; the website continues serving requests during reviews.
+moving it to the server. One audit worker runs at a time under its own lock.
+Budget checks and reservations use one atomic SQLite write across processes;
+audits do not hold the ingestion workflow lock while downloading or reviewing.
 Packages are downloaded with pinned public-IP checks, hashed, inspected in a
 networkless Bubblewrap child, and optionally recovered in the existing Modal VM.
 Landing pages are held as unsupported instead of being mistaken for mod source.
+GitHub file links resolve to raw downloads. Tagged GitHub releases resolve only
+when exactly one supported uploaded asset is available; ambiguous releases need
+an explicit package link. Resolution preserves the listed URL, records the chosen
+download URL in the report, and retains public-IP pinning through redirects.
+Raw Python joins GDScript as a supported direct source format. No code is executed.
 An interrupted/failed paid attempt is not automatically repeated for identical
 bytes. Failed jobs retry the download check after 24 hours, reusing the durable
 attempt/report. Existing real-package Sol xhigh pilot reports are revalidated and
@@ -739,11 +748,24 @@ strategy; auditing only their first source files cannot establish full coverage.
 Legacy request-size rejections with no usage reservation are surfaced from cache
 without retrying the model; original reports and attempt markers are retained.
 
+New production calls use the `line-ids-v1` contract: numbered source/context text,
+short source IDs, and host-bound original file hashes. Exact line/quote and full
+source-ID coverage checks remain mandatory. Frozen comparisons and the existing
+paid regression baseline retain their original contracts; the new production
+contract has offline mock coverage and does not claim a new paid regression pass.
+Editorial validation is separate from security validation. Invalid proposals stay
+held and cannot edit listings. Previously rejected paid outputs may yield a
+security report through offline revalidation when only metadata was invalid;
+original cache files and charged attempts are never overwritten or repeated.
+
 The index shows a linked ✅/⚠️/❓/🚩 icon in the post header. Detail pages keep
 **Agent Security Review** collapsed beside Post history, above the image gallery.
 Hover/focus explains the icon. Direct review links open the disclosure. Findings,
 coverage, model, exact hashes and timestamps are visible inside; human approval
 remains separate. Reports do not assert that remotely hosted files stay unchanged.
+Queued, running, missing-download, failed, oversized and partial outcomes have
+distinct progress explanations. Coverage entries are grouped and collapsed. Local
+inspection outcomes do not show a model-review timestamp or count as model reviews.
 
 Complete, clean, single-download reviews can improve names/descriptions and search
 aliases. A current-context comparison protects edits/history changes made during

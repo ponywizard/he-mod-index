@@ -145,6 +145,11 @@ async function screenshot(name) {
   assert.equal(await evaluate("document.querySelector('.audit-finding pre').textContent"), '<script>window.unsafe=true</script>');
   assert.equal(await evaluate('window.unsafe'), undefined);
   assert.equal(await evaluate("document.querySelector('[data-audit-recheck]')"), null);
+  assert.equal(await evaluate("document.querySelector('.audit-coverage').open"), false);
+  assert.match(await evaluate("document.querySelector('.audit-coverage > summary').textContent"), /Coverage details/);
+  assert.match(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).text"), /no model review/);
+  assert.match(await evaluate("auditStatus({state:'incomplete',progress:'needs_download'}).text"), /direct package/);
+  assert.equal(await evaluate("renderAuditReports({summary:{state:'incomplete',progress:'inspection_limit'},reports:[{version:'1',url:'https://example.org/mod.pck',state:'incomplete',model_reviewed:false,model:'gpt-6.2-sol',reviewed_at:0,issues:[],findings:[]}]}).includes('gpt-6.2-sol')"), false);
   await screenshot('security-review.png');
   await evaluate("document.querySelector('nav a[href=\"/\"]').click()");
   await until("document.querySelectorAll('[data-index-mod]').length === 4");

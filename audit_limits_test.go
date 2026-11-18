@@ -40,6 +40,9 @@ func TestAuditPreflightLimitsNeverDispatchOrApprove(t *testing.T) {
 				if p.State != "incomplete" || p.Complete || !strings.Contains(p.Summary, "No model review was performed") {
 					t.Fatalf("misleading public report: %+v", p)
 				}
+				if p.ModelReviewed || p.Model != "" || p.ReviewedAt != 0 {
+					t.Fatal("uncharged inspection presented as model review", p)
+				}
 			}
 		})
 	}
@@ -106,6 +109,9 @@ func TestAuditPipelinePublishesInspectionLimitWithoutEditing(t *testing.T) {
 	if s.State != "incomplete" || s.Complete {
 		t.Fatal(s)
 	}
+	if s.Processed != 1 || s.Reviewed != 0 || s.Progress != "inspection_limit" {
+		t.Fatal("misleading progress counts", s)
+	}
 	updated, err := a.readMod(m.ID, 0)
 	if err != nil || updated.Name != m.Name || updated.Description != m.Description || updated.Revision != m.Revision {
 		t.Fatal("listing changed", updated, err)
@@ -136,7 +142,7 @@ func TestAuditOnlyRequeuesProvenUnchargedRejections(t *testing.T) {
 		if _, err := a.db.Exec(`UPDATE audit_jobs SET state='failed',sha256=?,next_check_at=123,error='Review could not be validated or completed. Paid attempts are retained; no automatic retry is made for the same bytes.' WHERE id=?`, hash, j.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := a.queueAuditPreflightReports(context.Background(), cache); err != nil {
+		if err := a.queueRecoverableAuditReports(context.Background(), cache); err != nil {
 			t.Fatal(err)
 		}
 		var state string
@@ -151,7 +157,7 @@ func TestAuditOnlyRequeuesProvenUnchargedRejections(t *testing.T) {
 	if _, err := a.db.Exec(`UPDATE audit_jobs SET state='failed',next_check_at=456,error='Download unavailable or blocked. No current review established.' WHERE id=?`, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.queueAuditPreflightReports(context.Background(), cache); err != nil {
+	if err := a.queueRecoverableAuditReports(context.Background(), cache); err != nil {
 		t.Fatal(err)
 	}
 	var next int64

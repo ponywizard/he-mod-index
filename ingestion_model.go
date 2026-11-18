@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,15 +18,16 @@ import (
 )
 
 type modelClient struct {
-	app         *app
-	key, model  string
-	budget      int64 // USD millionths; cumulative across runs in this database.
-	client      *http.Client
-	endpoint    string
-	reasoning   string
-	maxOutput   int
-	auditPrompt string // Frozen instructions for an explicitly requested comparison.
-	lastUsage   *modelUsage
+	app          *app
+	key, model   string
+	budget       int64 // USD millionths; cumulative across runs in this database.
+	client       *http.Client
+	endpoint     string
+	reasoning    string
+	maxOutput    int
+	auditPrompt  string // Frozen instructions for an explicitly requested comparison.
+	auditLineIDs bool   // Production contract; frozen comparisons keep their original inputs.
+	lastUsage    *modelUsage
 }
 
 type modelUsage struct {
@@ -127,27 +129,16 @@ func (c *modelClient) call(ctx context.Context, stage, instructions string, inpu
 	// One token per UTF-8 byte plus protocol headroom is a deliberately generous
 	// reservation. Charge uncertain/failed requests at this bound, never as free.
 	reserve := int64(math.Ceil(float64(len(b)+4096)*price.input + float64(maxOutput)*price.output))
-	tx, err := c.app.db.BeginTx(ctx, nil)
+	// One write statement serializes the budget check and reservation across
+	// processes. Do not hold the ingestion workflow lock over audit networking.
+	var id int64
+	err = c.app.db.QueryRowContext(ctx, `INSERT INTO ingest_usage(model,stage,reserved_micros,created_at)
+ SELECT ?,?,?,? WHERE ?+(SELECT COALESCE(SUM(COALESCE(actual_micros,reserved_micros)),0) FROM ingest_usage)<=? RETURNING id`,
+		c.model, stage, reserve, time.Now().Unix(), reserve, c.budget).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("ingestion API budget exhausted: request reservation exceeds $%.2f shared cap", float64(c.budget)/1e6)
+	}
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var spent int64
-	if err = tx.QueryRow("SELECT COALESCE(SUM(COALESCE(actual_micros,reserved_micros)),0) FROM ingest_usage").Scan(&spent); err != nil {
-		return err
-	}
-	if spent+reserve > c.budget {
-		return fmt.Errorf("ingestion API budget exhausted: $%.4f spent/reserved, $%.2f cap", float64(spent)/1e6, float64(c.budget)/1e6)
-	}
-	res, err := tx.Exec("INSERT INTO ingest_usage(model,stage,reserved_micros,created_at) VALUES(?,?,?,?)", c.model, stage, reserve, time.Now().Unix())
-	if err != nil {
-		return err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
 		return err
 	}
 	c.lastUsage = &modelUsage{ID: id, ReservedMicros: reserve}

@@ -126,6 +126,9 @@ func auditSeparateOutput(output string, inputs ...string) error {
 }
 
 func fetchAuditPackage(ctx context.Context, raw string) ([]byte, error) {
+	return fetchAuditBytes(ctx, raw, auditMaxPackage)
+}
+func fetchAuditBytes(ctx context.Context, raw string, limit int64) ([]byte, error) {
 	u, err := imageURL(raw) // Shared public-IP checks, pinned DNS and redirects.
 	if err != nil {
 		return nil, err
@@ -146,12 +149,12 @@ func fetchAuditPackage(ctx context.Context, raw string) ([]byte, error) {
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("download HTTP %d", res.StatusCode)
 	}
-	if res.ContentLength > auditMaxPackage {
-		return nil, errors.New("download exceeds 64 MiB")
+	if res.ContentLength > limit {
+		return nil, errors.New("download exceeds byte limit")
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, auditMaxPackage+1))
-	if len(b) > auditMaxPackage {
-		return nil, errors.New("download exceeds 64 MiB")
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if int64(len(b)) > limit {
+		return nil, errors.New("download exceeds byte limit")
 	}
 	return b, err
 }

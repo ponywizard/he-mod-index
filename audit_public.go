@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,25 +16,30 @@ type auditPublicSummary struct {
 	CheckedAt int64  `json:"checked_at"`
 	Total     int    `json:"total"`
 	Reviewed  int    `json:"reviewed"`
+	Processed int    `json:"processed"`
+	Progress  string `json:"progress"`
 }
 
 type auditPublicReport struct {
-	Version    string         `json:"version"`
-	Revision   int64          `json:"revision"`
-	URL        string         `json:"url"`
-	Current    bool           `json:"current_release"`
-	Fresh      bool           `json:"fresh"`
-	SHA256     string         `json:"sha256"`
-	CheckedAt  int64          `json:"checked_at"`
-	ReviewedAt int64          `json:"reviewed_at"`
-	State      string         `json:"state"`
-	Complete   bool           `json:"complete"`
-	Summary    string         `json:"summary"`
-	Scope      string         `json:"scope"`
-	Model      string         `json:"model"`
-	Reasoning  string         `json:"reasoning"`
-	Findings   []auditFinding `json:"findings"`
-	Issues     []auditIssue   `json:"issues"`
+	Version       string         `json:"version"`
+	Revision      int64          `json:"revision"`
+	URL           string         `json:"url"`
+	ResolvedURL   string         `json:"resolved_url,omitempty"`
+	Current       bool           `json:"current_release"`
+	Fresh         bool           `json:"fresh"`
+	SHA256        string         `json:"sha256"`
+	CheckedAt     int64          `json:"checked_at"`
+	ReviewedAt    int64          `json:"reviewed_at"`
+	State         string         `json:"state"`
+	Complete      bool           `json:"complete"`
+	Summary       string         `json:"summary"`
+	Scope         string         `json:"scope"`
+	Model         string         `json:"model"`
+	Reasoning     string         `json:"reasoning"`
+	Findings      []auditFinding `json:"findings"`
+	Issues        []auditIssue   `json:"issues"`
+	Status        string         `json:"status"`
+	ModelReviewed bool           `json:"model_reviewed"`
 }
 
 func auditJobCurrent(m mod, j auditJob) bool {
@@ -42,6 +48,21 @@ func auditJobCurrent(m mod, j auditJob) bool {
 
 func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	p := auditPublicReport{Version: j.Version, Revision: j.Revision, URL: j.URL, Current: auditJobCurrent(m, j), SHA256: j.SHA256, CheckedAt: j.CheckedAt, State: j.State, Findings: []auditFinding{}, Issues: []auditIssue{}}
+	p.Status = j.State
+	if j.State == "pending" {
+		p.Status = "queued"
+	}
+	if j.State == "failed" {
+		p.Status = "review_failed"
+		switch {
+		case strings.Contains(j.Error, "direct") || strings.Contains(j.Error, "explicit package") || strings.Contains(j.Error, "not a supported"):
+			p.Status = "needs_download"
+		case strings.Contains(j.Error, "Download"):
+			p.Status = "download_failed"
+		case strings.Contains(j.Error, "inspection"):
+			p.Status = "inspection_failed"
+		}
+	}
 	p.Fresh = p.Current && j.State == "done" && j.CheckedAt > 0 && j.CheckedAt+int64(auditCheckLifetime/time.Second) > now
 	if j.State != "done" && j.ReportJSON == "" {
 		p.Summary = j.Error
@@ -50,12 +71,26 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	var r auditReport
 	if json.Unmarshal([]byte(j.ReportJSON), &r) != nil || r.SHA256 != j.SHA256 || r.Error != "" || r.ValidationVersion != auditValidationVersion || (r.State != "red_flag" && r.State != "incomplete" && r.Result == nil) {
 		p.State = "incomplete"
+		p.Status = "review_failed"
 		p.Summary = "A validated report is unavailable."
 		p.Fresh = false
 		return p
 	}
 	p.State, p.ReviewedAt, p.Scope, p.Model, p.Reasoning = r.State, r.CreatedAt, r.Scope, r.Model, r.Reasoning
+	if validURL(r.ResolvedURL) {
+		p.ResolvedURL = r.ResolvedURL
+	}
 	p.Complete = len(r.Issues) == 0 && (r.State == "findings" || r.State == "no_findings")
+	p.Status = "reviewed"
+	p.ModelReviewed = r.Result != nil
+	if !p.ModelReviewed {
+		p.Model = ""
+		p.Reasoning = ""
+		p.ReviewedAt = 0
+	}
+	if !p.Complete {
+		p.Status = "partial_review"
+	}
 	if r.Issues != nil {
 		p.Issues = r.Issues
 	}
@@ -64,24 +99,32 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 		p.Findings = r.Result.Findings
 	}
 	if r.State == "red_flag" {
+		p.Status = "encrypted"
 		p.Summary = "Encrypted content blocks source review."
 	} else if auditPreflightIncomplete(r) {
+		p.Status = r.ReviewSkipped
 		if r.ReviewSkipped == "inspection_limit" {
 			p.Summary = "Package exceeds inspection limits; some content was not inspected. No model review was performed."
 		} else {
 			p.Summary = "Review input exceeds the request-size limit. No model review was performed."
 		}
 	} else if r.Result == nil {
+		p.Status = "unreadable"
 		p.Summary = "No readable source files were available; no model review was performed."
 	}
+	if !p.Fresh && p.Current && j.State == "done" {
+		p.Status = "stale"
+	}
 	if j.State != "done" {
+		p.Status = "download_failed"
 		p.Summary = "Earlier download check: " + p.Summary + " " + j.Error
 	}
 	return p
 }
 
 func summarizeAudits(m mod, jobs []auditJob, now int64) auditPublicSummary {
-	s := auditPublicSummary{State: "not_reviewed", Total: len(m.Downloads), Complete: len(m.Downloads) > 0}
+	s := auditPublicSummary{State: "not_reviewed", Progress: "not_reviewed", Total: len(m.Downloads), Complete: len(m.Downloads) > 0}
+	statuses := map[string]bool{}
 	hasOld, hasCurrent, warning, red := false, false, false, false
 	for _, j := range jobs {
 		if j.ModID != m.ID {
@@ -93,11 +136,15 @@ func summarizeAudits(m mod, jobs []auditJob, now int64) auditPublicSummary {
 		}
 		hasCurrent = true
 		p := projectAuditReport(m, j, now)
+		statuses[p.Status] = true
 		if !p.Fresh {
 			s.Complete = false
 			continue
 		}
-		s.Reviewed++
+		s.Processed++
+		if p.ModelReviewed {
+			s.Reviewed++
+		}
 		if s.CheckedAt == 0 || p.CheckedAt < s.CheckedAt {
 			s.CheckedAt = p.CheckedAt
 		}
@@ -108,7 +155,13 @@ func summarizeAudits(m mod, jobs []auditJob, now int64) auditPublicSummary {
 			red = red || f.Severity == "high" || f.Severity == "critical"
 		}
 	}
-	s.Complete = s.Complete && s.Reviewed == s.Total
+	s.Complete = s.Complete && s.Processed == s.Total
+	for status := range statuses {
+		s.Progress = status
+	}
+	if len(statuses) > 1 {
+		s.Progress = "mixed"
+	}
 	switch {
 	case red:
 		s.State = "red_flag"
@@ -239,7 +292,11 @@ func (a *app) getAuditEditorial(w http.ResponseWriter, r *http.Request) error {
 		}
 		var report auditReport
 		if json.Unmarshal([]byte(j.ReportJSON), &report) == nil && report.Result != nil {
-			proposals = append(proposals, map[string]any{"url": j.URL, "state": j.MetadataState, "proposal": report.Result.Metadata})
+			state := j.MetadataState
+			if report.MetadataError != "" {
+				state = "invalid editorial proposal; listing unchanged"
+			}
+			proposals = append(proposals, map[string]any{"url": j.URL, "state": state, "proposal": report.Result.Metadata})
 		}
 	}
 	return writeJSON(w, 200, proposals)

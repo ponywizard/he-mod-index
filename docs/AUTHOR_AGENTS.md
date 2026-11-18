@@ -20,6 +20,11 @@ Do not register accounts or call write endpoints as part of this workflow.
   automated reports, including exact artifact hashes, download/review times,
   findings with source citations, and coverage issues. `current_release` and
   `fresh` distinguish current download checks from historical reports.
+  `model_reviewed` identifies reports with validated model output; local size
+  limits and unreadable content do not count as model reviews. `status` explains
+  queued/running, download, inspection, validation, size-limit, partial-review,
+  or stale outcomes. `resolved_url`, when present, records the package selected
+  from the listed URL without changing the listing's downloads.
   Private model context, editorial proposals and usage records are excluded.
 - `GET /api/source-posts/{post_id}/image` serves a locally cached attachment for
   a published source post; missing or unavailable attachments return an error.
@@ -39,8 +44,10 @@ Listings contain `id`, `name`, `version`, `game_version`, `short_description`,
 `image_url`, `thumbnail_url`, `created_at`, `updated_at`, and `revision`.
 `source_url`, when present, links to the announcement on 4chan or Desuarchive.
 `search_aliases` contains generated former-name/search aliases when available.
-`security_review` contains `state`, `complete`, `checked_at`, `total` and
-`reviewed`. Its states are `not_reviewed`, `incomplete`, `stale`, `no_findings`,
+`security_review` contains `state`, `complete`, `checked_at`, `total`, `processed`,
+`reviewed` and `progress`. `processed` counts fresh completed download checks;
+`reviewed` counts those with validated model output. `progress` explains an
+incomplete state (`mixed` means downloads differ). Its states are `not_reviewed`, `incomplete`, `stale`, `no_findings`,
 `findings`, or `red_flag`. Findings can coexist with incomplete coverage.
 Imported listings may be unreviewed. Timestamps are Unix seconds. For imported
 listings, `created_at` is the earliest accepted source post date and `updated_at`

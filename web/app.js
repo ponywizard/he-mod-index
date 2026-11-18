@@ -54,7 +54,21 @@ function auditStatus(s = {}) {
     stale: ['❓', 'An earlier release was reviewed; this release needs a review.'],
     not_reviewed: ['❓', 'No automated security review published for this release.']
   };
-  const [icon, text] = states[s.state] || states.not_reviewed;
+  const progress = {
+    queued: 'Queued for an automated review.', running: 'Automated review is running.',
+    needs_download: 'A direct package or source download is needed.',
+    download_failed: 'The download could not be fetched or resolved.',
+    inspection_failed: 'Isolated inspection could not complete.',
+    review_failed: 'The review failed validation or could not complete.',
+    inspection_limit: 'Package exceeds inspection limits; no model review was performed.',
+    request_limit: 'Review input exceeds the request limit; no model review was performed.',
+    unreadable: 'No readable source was available for review.',
+    partial_review: 'Source was reviewed, but some package content remains unassessed.',
+    stale: 'The download needs a fresh check; an earlier report is available.',
+    mixed: 'Downloads have different review statuses. Open the report for details.'
+  };
+  const [icon, fallback] = states[s.state] || states.not_reviewed;
+  const text = s.state === 'incomplete' ? progress[s.progress] || fallback : fallback;
   return {icon, text: text + ((s.state === 'findings' || s.state === 'red_flag') && !s.complete ? ' Coverage is also incomplete.' : '')};
 }
 function securityBadge(m) {
@@ -64,10 +78,22 @@ function securityBadge(m) {
 function securityReview(m) {
   return `<details id="security-review" class="release-history security-review"><summary><span aria-hidden="true">${auditStatus(m.security_review).icon}</span> Agent Security Review</summary><div data-audit-report><p>Loading review…</p></div></details>`;
 }
+function renderAuditCoverage(issues = []) {
+  if (!issues.length) return '';
+  const labels = {limit:'Inspection limits', unsupported:'Opaque resources', opaque_buffer:'Unreviewed buffers', recovery_failed:'Recovery errors', encrypted:'Encrypted content'};
+  const groups = new Map();
+  for (const issue of issues) {
+    const key = issue.code || 'other';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(issue);
+  }
+  return `<details class="audit-coverage"><summary>Coverage details · ${issues.length} ${issues.length === 1 ? 'entry' : 'entries'}</summary>${[...groups].map(([code, items]) => `<details><summary>${esc(labels[code] || code)} (${items.length})</summary><ul>${items.map(i => `<li><code>${esc(i.path)}</code>: ${esc(i.detail)}</li>`).join('')}</ul></details>`).join('')}</details>`;
+}
 function renderAuditReports(data) {
   const status = auditStatus(data.summary);
-  return `<p>${esc(status.text)}</p><p class="muted">Automated static analysis, separate from human approval. Applies to the file hashes below as downloaded at the stated time; remote files can change.</p>${data.reports.map(r => `<section class="audit-artifact"><h4>${esc(r.version)} · ${link(r.url, 'Download source')}</h4><p>${r.current_release ? r.fresh ? 'Current release · Download check current' : 'Current release · Needs a fresh or completed check' : 'Earlier release'}${r.checked_at ? ` · Downloaded ${esc(new Date(r.checked_at * 1000).toLocaleString())}` : ''}</p><p>${esc(r.summary || (r.state === 'running' ? 'Review running.' : 'Waiting for the audit worker.'))}</p>${r.sha256 ? `<p class="audit-hash">SHA-256: <code>${esc(r.sha256)}</code></p>` : ''}${r.model ? `<p class="muted">${esc(r.model)} · ${esc(r.reasoning)} · Reviewed ${esc(new Date(r.reviewed_at * 1000).toLocaleString())}</p><p>Coverage: ${r.complete ? 'Supplied source reviewed; assets are hashed, not executed or decoded by the model.' : 'Incomplete. Some content or behavior could not be assessed.'}</p>` : ''}${(r.issues || []).length ? `<ul>${r.issues.map(i => `<li><code>${esc(i.path)}</code>: ${esc(i.detail)}</li>`).join('')}</ul>` : ''}${(r.findings || []).map(f => `<details class="audit-finding"><summary>${esc(f.severity)} · ${esc(f.title)}</summary><p>${esc(f.detail)}</p>${f.evidence.map(e => `<p><code>${esc(e.path)}:${e.line}</code></p><pre>${esc(e.quote)}</pre>`).join('')}</details>`).join('')}${r.scope ? `<p class="muted">${esc(r.scope)}</p>` : ''}</section>`).join('') || '<p>No reports yet.</p>'}`;
+  return `<p>${esc(status.text)}</p><p class="muted">Automated static analysis, separate from human approval. Applies to the file hashes below as downloaded at the stated time; remote files can change.</p>${data.reports.map(r => `<section class="audit-artifact"><h4>${esc(r.version)} · ${link(r.url, 'Listed download')}</h4>${r.resolved_url && r.resolved_url !== r.url ? `<p>${link(r.resolved_url, 'Resolved package')}</p>` : ''}<p>${r.current_release ? r.fresh ? 'Current release · Download check current' : 'Current release · Needs a fresh or completed check' : 'Earlier release'}${r.checked_at ? ` · Downloaded ${esc(new Date(r.checked_at * 1000).toLocaleString())}` : ''}</p><p>${esc(r.summary || (r.state === 'running' ? 'Review running.' : 'Queued for review.'))}</p>${r.sha256 ? `<p class="audit-hash">SHA-256: <code>${esc(r.sha256)}</code></p>` : ''}${r.model && r.model_reviewed !== false ? `<p class="muted">${esc(r.model)} · ${esc(r.reasoning)}${r.reviewed_at ? ` · Reviewed ${esc(new Date(r.reviewed_at * 1000).toLocaleString())}` : ''}</p><p>Coverage: ${r.complete ? 'Supplied source reviewed; assets are hashed, not executed or decoded by the model.' : 'Incomplete. Some content or behavior could not be assessed.'}</p>` : ''}${renderAuditCoverage(r.issues)}${(r.findings || []).map(f => `<details class="audit-finding"><summary>${esc(f.severity)} · ${esc(f.title)}</summary><p>${esc(f.detail)}</p>${f.evidence.map(e => `<p><code>${esc(e.path)}:${e.line}</code></p><pre>${esc(e.quote)}</pre>`).join('')}</details>`).join('')}${r.scope ? `<p class="muted">${esc(r.scope)}</p>` : ''}</section>`).join('') || '<p>No reports yet.</p>'}`;
 }
+
 function wireSecurityReview(m) {
   const disclosure = view.querySelector('#security-review'), content = disclosure.querySelector('[data-audit-report]');
   let loaded = false;

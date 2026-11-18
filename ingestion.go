@@ -169,26 +169,51 @@ func (a *app) pollThreadsWith(ctx context.Context, f *threadFetcher) error {
 	if err != nil {
 		return err
 	}
-	// Continue all known threads until they disappear, including a predecessor
-	// still receiving posts after a new OP appears. Seed the previous thread too.
-	ids := []int64{current}
-	if newest != current {
-		ids = append(ids, newest)
+	// Remember archive discovery independently of current_thread. An unavailable
+	// archive must not block the successor, and a later poll must retry backfill.
+	if newest > current {
+		if _, err = a.db.Exec(`INSERT INTO settings(key,value) VALUES('thread_archive_from',?)
+ ON CONFLICT(key) DO UPDATE SET value=CAST(MIN(CAST(value AS INTEGER),CAST(excluded.value AS INTEGER)) AS TEXT)`, strconv.FormatInt(current, 10)); err != nil {
+			return err
+		}
 	}
+	ids := []int64{newest, current}
 	var pages []struct {
 		Threads []livePost `json:"threads"`
 	}
 	_ = json.Unmarshal(b, &pages)
+	liveIDs := map[int64]bool{}
 	for _, page := range pages {
 		for _, p := range page.Threads {
-			if p.ID != current && p.ID != newest && strings.HasPrefix(strings.ToLower(postText(p.Subject)), "home: equestria") {
+			liveIDs[p.ID] = true
+			if strings.HasPrefix(strings.ToLower(postText(p.Subject)), "home: equestria") {
 				ids = append(ids, p.ID)
 			}
 		}
 	}
-	// Remember active predecessors so their final posts are fetched even after
-	// they disappear from the catalog. Search the archive on rollover to cover
-	// intermediate threads created during downtime.
+	var archiveFrom string
+	err = a.db.QueryRow("SELECT value FROM settings WHERE key='thread_archive_from'").Scan(&archiveFrom)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if from, e := strconv.ParseInt(archiveFrom, 10, 64); e == nil && from < newest {
+		archived, e := f.archiveIDs(ctx, "2026-08-07")
+		if e != nil {
+			log.Printf("thread archive discovery deferred: %v", e)
+		} else {
+			for _, id := range archived {
+				if id > from && id < newest {
+					// Persist before clearing the discovery checkpoint.
+					if _, err = a.db.Exec("INSERT INTO settings(key,value) VALUES(?,'active') ON CONFLICT(key) DO NOTHING", fmt.Sprintf("thread_watch:%d", id)); err != nil {
+						return err
+					}
+				}
+			}
+			if _, err = a.db.Exec("DELETE FROM settings WHERE key='thread_archive_from'"); err != nil {
+				return err
+			}
+		}
+	}
 	watched, err := a.db.Query("SELECT key FROM settings WHERE key LIKE 'thread_watch:%' AND value='active'")
 	if err != nil {
 		return err
@@ -211,17 +236,6 @@ func (a *app) pollThreadsWith(ctx context.Context, f *threadFetcher) error {
 	if err != nil {
 		return err
 	}
-	if newest > current {
-		archived, err := f.archiveIDs(ctx, "2026-08-07")
-		if err != nil {
-			return err
-		}
-		for _, id := range archived {
-			if id > current && id < newest {
-				ids = append(ids, id)
-			}
-		}
-	}
 	seen := map[int64]bool{}
 	for _, id := range ids {
 		if seen[id] {
@@ -232,57 +246,88 @@ func (a *app) pollThreadsWith(ctx context.Context, f *threadFetcher) error {
 		if _, err = a.db.Exec("INSERT INTO settings(key,value) VALUES(?,'active') ON CONFLICT(key) DO NOTHING", watchKey); err != nil {
 			return err
 		}
-		watchState := "active"
+		var watchState string
+		if err = a.db.QueryRow("SELECT value FROM settings WHERE key=?", watchKey).Scan(&watchState); err != nil {
+			return err
+		}
+		if watchState == "closed" {
+			continue
+		}
 		key := fmt.Sprintf("thread_modified:%d", id)
 		modified := ""
 		err = a.db.QueryRow("SELECT value FROM settings WHERE key=?", key).Scan(&modified)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		data, last, status, err := f.get(ctx, fmt.Sprintf("https://a.4cdn.org/mlp/thread/%d.json", id), modified)
-		if err != nil {
-			return err
+		// A predecessor may already have a cached archived response from an old
+		// importer. Fetch it once without a conditional header to learn its final
+		// status, then close the watch after saving the final posts.
+		if !liveIDs[id] {
+			modified = ""
 		}
-		if status == 304 {
-			continue
+		posts, last, closed, unchanged, e := fetchPollThread(ctx, f, id, modified)
+		if e != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Printf("thread %d deferred: %v", id, e)
+			continue // Keep its watch and conditional header for the next poll.
 		}
-		if status == 404 {
-			watchState = "closed"
-			data, _, status, err = f.get(ctx, fmt.Sprintf("https://desuarchive.org/_/api/chan/thread/?board=mlp&num=%d", id), "")
-			if err != nil {
-				return err
-			}
-			if status != 200 {
-				return fmt.Errorf("thread %d unavailable live and in archive", id)
-			}
-			posts, err := parseArchiveThread(data, id)
-			if err != nil {
-				return err
-			}
+		if !unchanged {
 			if err = a.savePosts(ctx, posts); err != nil {
 				return err
 			}
-		} else {
-			posts, err := parseLiveThread(data)
-			if err != nil {
+			if _, err = a.db.Exec("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, last); err != nil {
 				return err
 			}
-			if err = a.savePosts(ctx, posts); err != nil {
-				return err
+			if closed {
+				if _, err = a.db.Exec("UPDATE settings SET value='closed' WHERE key=?", watchKey); err != nil {
+					return err
+				}
 			}
 		}
-		// Save the conditional header only after the source posts are durable. Model
-		// failures cannot strand already collected posts behind a 304 response.
-		if _, err = a.db.Exec("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, last); err != nil {
-			return err
-		}
-		if _, err = a.db.Exec("UPDATE settings SET value=? WHERE key=?", watchState, watchKey); err != nil {
-			return err
+		if id == newest {
+			if _, err = a.db.Exec("UPDATE settings SET value=? WHERE key='current_thread'", strconv.FormatInt(newest, 10)); err != nil {
+				return err
+			}
 		}
 	}
-	_, err = a.db.Exec("UPDATE settings SET value=? WHERE key='current_thread'", strconv.FormatInt(newest, 10))
-	return err
+	return nil
 }
+
+// Source failures are retryable per thread; only saved posts advance checkpoints.
+func fetchPollThread(ctx context.Context, f *threadFetcher, id int64, modified string) (posts []threadPost, last string, closed, unchanged bool, err error) {
+	data, last, status, err := f.get(ctx, fmt.Sprintf("https://a.4cdn.org/mlp/thread/%d.json", id), modified)
+	if err != nil {
+		return nil, "", false, false, err
+	}
+	if status == 304 {
+		return nil, modified, false, true, nil
+	}
+	if status == 404 {
+		data, _, status, err = f.get(ctx, fmt.Sprintf("https://desuarchive.org/_/api/chan/thread/?board=mlp&num=%d", id), "")
+		if err != nil {
+			return nil, "", false, false, err
+		}
+		if status != 200 {
+			return nil, "", false, false, fmt.Errorf("thread unavailable live and in archive (HTTP %d)", status)
+		}
+		posts, err = parseArchiveThread(data, id)
+		return posts, "", true, false, err
+	}
+	posts, err = parseLiveThread(data)
+	var header struct {
+		Posts []struct {
+			Archived int `json:"archived"`
+		} `json:"posts"`
+	}
+	if err == nil {
+		_ = json.Unmarshal(data, &header)
+		closed = len(header.Posts) > 0 && header.Posts[0].Archived == 1
+	}
+	return posts, last, closed, false, err
+}
+
 func (a *app) publishPending(ctx context.Context, owner int64) error {
 	if _, err := a.prunePendingImports(ctx, false); err != nil {
 		return err

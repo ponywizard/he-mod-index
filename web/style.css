@@ -34,3 +34,5 @@ body.viewer-open{overflow:hidden}.image-viewer{width:min(1000px,calc(100% - 24px
 .pagination{justify-content:center;border:0;padding:0;margin:12px 0;gap:12px}.pagination{font-variant-numeric:tabular-nums}.pagination [aria-disabled=true]{opacity:.55}.pagination [aria-current=page]{font-weight:700;color:#117743;text-decoration:none}
 
 .import-picker{max-width:560px}.import-picker>label:not(:first-child){margin-top:8px}
+
+.audit-coverage{margin:10px 0}.audit-coverage details{margin:6px 0}.audit-coverage code{overflow-wrap:anywhere}
