@@ -272,11 +272,14 @@ func openAuditLedger(dir string) (*sql.DB, error) {
 }
 
 func runAudit(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "regression" {
+		return runAuditRegression(ctx, args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "recover" {
 		return runAuditRecovery(ctx, args[1:], out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: audit fetch|inspect|recover|review|compare|revalidate|status [flags]; see README")
+		return errors.New("usage: audit fetch|inspect|recover|review|compare|regression|revalidate|status [flags]; see README")
 	}
 	fs := flag.NewFlagSet("audit "+args[0], flag.ContinueOnError)
 	fs.SetOutput(out)

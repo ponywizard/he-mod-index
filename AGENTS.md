@@ -59,6 +59,10 @@
   model/reasoning setting, using the frozen original prompt and listing/history context.
   Keep their reports/attempt markers separate from the baseline, but use the same
   usage ledger and cumulative cap. A comparison never updates live listing copy.
+- Security regression fixtures are inert inspection inputs; never execute them.
+  Keep golden expectations outside model inputs and distinguish mock test results
+  from paid model evaluations. Preserve failed reports and durable attempts across
+  reruns. Regression calls share the same ingestion ledger and cumulative $20 cap.
 - Modal recovery is CLI-only preprocessing. Only bounded scene bytes from the
   isolated inspector enter a network-blocked VM; credentials and the site database
   stay outside. Preserve original/recovered/projected hashes, retain opaque-content

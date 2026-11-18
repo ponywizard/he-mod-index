@@ -704,6 +704,51 @@ Primary references: [Astra pricing](https://developers.openai.com/api/docs/model
 [included API credits](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions),
 [Godot PCK reader](https://github.com/godotengine/godot/blob/master/core/io/file_access_pack.cpp).
 
+## Audit regression collection
+
+The [13-case static corpus](testdata/audit/regression/README.md) checks both missed
+security behaviors and false alarms, plus injection, exact citations, operator
+titles, opaque/encrypted coverage, and duplicate-artifact caching. Expectations
+stay outside model input. No fixture code is executed, and no Modal jobs are used.
+
+Build the static binary, then prepare inspections inside the usual isolated worker:
+
+```sh
+CGO_ENABLED=0 go build -o /tmp/he-mod-index .
+/tmp/he-mod-index audit regression --prepare /tmp/audit-regression-inputs
+```
+
+The model evaluation is explicit and uses an **existing** ingestion ledger:
+
+```sh
+DATA_DIR=/path/to/existing/data /tmp/he-mod-index audit regression \
+  --bundle /tmp/audit-regression-inputs --out /tmp/audit-regression-results \
+  --budget CURRENT_CUMULATIVE_CEILING
+```
+
+It uses Sol xhigh with at most 24,000 output tokens per request: 11 potential model
+requests, an encrypted-file check, and a cached duplicate. `--budget` is required
+and cannot exceed the shared $20 cap. Reports remain private; listing copy,
+approvals, and public badges are untouched. A nonzero exit records test failures,
+including validation/API errors. Inspect per-case reports and `summary.json`;
+`complete` must be true before interpreting the run as a finished collection.
+
+The stable cache at `audits/regression/sol-xhigh-v1` retains paid attempts across
+reruns, even failures. Changed prompt/context/evidence refuses silent reuse or
+retry. Expectation-only changes can rescore cached reports without new calls.
+An explicitly requested new model/prompt experiment needs a distinct reviewed
+cache namespace; don't remove attempts to force retries.
+
+`scripts/run-audit-pilot.py` also accepts prepared regression bundles. It keeps a
+persistent $2 additional allowance **inside** the $20 cumulative cap, uses the
+existing service account and ledger, and exports reports privately. It leaves the
+site online; ingestion waits on its normal lock during evaluation. Go unit tests
+use a mock API and do not assert that the actual model passed.
+
+The planned folded public report and index status icon are specified in
+[Agent Security Review UI](docs/AUDIT_REVIEW_UI.md). Publishing validated reports
+bound to the exact current release is a separate integration step.
+
 ## Development
 
 ```sh

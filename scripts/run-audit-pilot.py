@@ -78,6 +78,8 @@ def main():
         if hashlib.sha256(data).hexdigest() != expected:
             raise RuntimeError(f"Checksum mismatch: {name}")
         blobs[name] = data
+    if manifest.get("regression"):
+        return run_regression(bundle, manifest, blobs, options.check_only)
     for case in manifest["cases"]:
         inspection = json.loads(blobs[case["inspection"]])
         if inspection["sha256"] != case["artifact_sha256"]:
@@ -225,6 +227,92 @@ def main():
                         "comparison_output_tokens": sum(u["output_tokens"] for u in usage_records.values())})
     write_atomic(export / "summary.json", json.dumps(summary, indent=2).encode(), operator.pw_uid, operator.pw_gid, 0o600)
     print(json.dumps(summary, indent=2), flush=True)
+
+
+def run_regression(bundle, manifest, blobs, check_only):
+    """Fixed synthetic corpus, Sol xhigh; only the existing usage ledger changes."""
+    if manifest.get("regression") is not True or "he-mod-index" not in blobs:
+        raise RuntimeError("Invalid regression bundle")
+    prepared = json.loads(blobs["regression.json"])
+    for artifact, expected in prepared["inspections"].items():
+        if len(artifact) != 64 or any(c not in "0123456789abcdef" for c in artifact):
+            raise RuntimeError("Invalid artifact identity")
+        data = blobs[artifact + ".json"]
+        if hashlib.sha256(data).hexdigest() != expected or json.loads(data)["sha256"] != artifact:
+            raise RuntimeError("Invalid regression inspection")
+    if check_only:
+        print(json.dumps({"bundle_verified": True, "artifacts": len(prepared["inspections"]), "model_calls": 0}))
+        return
+    if os.geteuid() != 0:
+        raise RuntimeError("Run with sudo to use the existing service ledger and key")
+    service, operator = pwd.getpwnam("he-mod-index"), pwd.getpwnam("nak")
+    raw_env = read_regular(Path("/etc/he-mod-index.env"), 1 << 20)
+    config = env_values(raw_env)
+    if decimal.Decimal(config.get("INGEST_BUDGET_USD", "0")) != 20:
+        raise RuntimeError("Expected the existing $20 cap; no configuration was changed")
+    env = {"PATH": "/usr/bin:/bin", "DATA_DIR": "/srv/he-mod-index/data"}
+    for key in ("OPENAI_KEY", "OPENAI_API_KEY"):
+        if config.get(key):
+            env[key] = config[key]
+    if not any(key in env for key in ("OPENAI_KEY", "OPENAI_API_KEY")):
+        raise RuntimeError("Service API key is missing")
+    base = Path("/srv/he-mod-index/audit-pilot")
+    base.mkdir(mode=0o750, exist_ok=True)
+    os.chown(base, 0, service.pw_gid)
+    # Stable across reruns and expectation-only changes: never reset the allowance.
+    work = base / "regression-sol-xhigh-v1"
+    work.mkdir(mode=0o750, exist_ok=True)
+    os.chown(work, 0, service.pw_gid)
+    outputs = work / "results"
+    outputs.mkdir(mode=0o700, exist_ok=True)
+    os.chown(outputs, service.pw_uid, service.pw_gid)
+    for name, data in blobs.items():
+        write_atomic(work / name, data, 0, service.pw_gid, 0o550 if name == "he-mod-index" else 0o440)
+
+    def command(args, capture=True, timeout=60):
+        return subprocess.run([str(work / "he-mod-index"), "audit", *args],
+                              env=env, cwd=work, user=service.pw_uid,
+                              group=service.pw_gid, extra_groups=[], text=True,
+                              capture_output=capture, timeout=timeout)
+
+    before_result = command(["status"])
+    if before_result.returncode:
+        raise RuntimeError(before_result.stderr)
+    before = json.loads(before_result.stdout)["spent_or_reserved_micros"]
+    budget_path = work / "budget.json"
+    if budget_path.exists():
+        budget = json.loads(read_regular(budget_path, 4096))
+    else:
+        budget = {"starting_micros": before, "ceiling_micros": min(20_000_000, before + 2_000_000)}
+        write_atomic(budget_path, json.dumps(budget).encode(), 0, 0, 0o600)
+    if not 0 <= budget["starting_micros"] <= budget["ceiling_micros"] <= min(20_000_000, budget["starting_micros"] + 2_000_000):
+        raise RuntimeError("Invalid persistent regression allowance")
+    cap = str(decimal.Decimal(budget["ceiling_micros"]) / 1_000_000)
+    print(f"Sol xhigh regression: up to 11 calls, shared cumulative ceiling ${cap}. Site remains online.", flush=True)
+    # A stale summary must not look like a successful new invocation.
+    (outputs / "summary.json").unlink(missing_ok=True)
+    result = command(["regression", "--bundle", str(work), "--out", str(outputs), "--budget", cap],
+                     capture=False, timeout=7200)
+    export = bundle / "results"
+    export.mkdir(mode=0o700, exist_ok=True)
+    os.chown(export, operator.pw_uid, operator.pw_gid)
+    for path in outputs.glob("*.json"):
+        write_atomic(export / path.name, read_regular(path, 2 << 20), operator.pw_uid, operator.pw_gid, 0o600)
+    after_result = command(["status"])
+    if after_result.returncode:
+        raise RuntimeError(after_result.stderr)
+    after = json.loads(after_result.stdout)["spent_or_reserved_micros"]
+    run = {"revision": manifest["revision"], "command_ok": result.returncode == 0,
+           "shared_spent_or_reserved_usd": after / 1e6,
+           "shared_change_since_start_usd": (after - before) / 1e6,
+           "regression_cumulative_ceiling_usd": budget["ceiling_micros"] / 1e6,
+           "application_cap_usd": 20,
+           "configuration_preserved": read_regular(Path("/etc/he-mod-index.env"), 1 << 20) == raw_env,
+           "listings_changed": False, "public_badges_changed": False, "modal_jobs": 0}
+    write_atomic(export / "run.json", json.dumps(run, indent=2).encode(), operator.pw_uid, operator.pw_gid, 0o600)
+    print(json.dumps(run, indent=2), flush=True)
+    if result.returncode:
+        raise SystemExit(result.returncode)
 
 
 if __name__ == "__main__":

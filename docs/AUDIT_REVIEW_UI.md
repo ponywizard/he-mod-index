@@ -1,0 +1,49 @@
+# Agent Security Review
+
+Accepted UI direction for the public audit integration. The current CLI pilot
+and regression collection do **not** publish reports or change listing copy.
+
+Keep the index compact: put a linked status emoji in `post-header`, beside the
+author/version. It opens the mod's **Agent Security Review** disclosure. On the
+mod page, use a collapsed `<details>` section near Post history, before the
+image gallery. Opening a direct review link expands that disclosure.
+
+| Icon | Label / tooltip meaning |
+| --- | --- |
+| ✅ | Automated static review completed with no findings in the inspected code. |
+| ⚠️ | Automated review found concerns. Open the report for evidence and coverage. |
+| ❓ | Not reviewed, queued, incomplete, or an earlier release was reviewed. Explain which in the tooltip. |
+| 🚩 | Encrypted content or a serious security finding. Open the report before downloading. |
+
+Do not say “safe” or “approved.” The existing human approval check stays separate.
+Use visible labels inside the disclosure, an accessible name on the index link,
+and a tooltip available on keyboard focus as well as hover. Touch users can open
+the report. Color must not be the only distinction.
+
+The collapsed summary is only the icon and **Agent Security Review**. Inside:
+
+- Plain-language conclusion and a separate coverage line. Findings and incomplete
+  coverage can coexist; a warning must not conceal omitted or opaque content.
+- Findings with severity, explanation, file/line and quoted evidence; escape all
+  model/package text and do not interpret it as HTML or commands.
+- Reviewed release, date, model/reasoning, exact artifact SHA-256 and scope.
+- Omitted/unsupported components and the static-review limitation. Recovery of
+  scenes does not clear unrelated opaque textures, scripts or native binaries.
+
+Choose the icon from validated results and coverage, not model-written prose:
+encrypted or validated high/critical findings → 🚩; other findings → ⚠️;
+incomplete/missing/stale coverage → ❓; complete with no findings → ✅.
+For multiple downloads, a green release icon requires complete coverage of every
+current downloadable artifact. A stale report remains readable but cannot lend a
+green icon to a new revision. Same-URL replacements also need a freshly established
+artifact hash. A previous serious finding should remain visible as historical,
+without asserting that it applies to newly downloaded bytes.
+
+The publication step must persist the exact release/download-to-hash association
+and recheck it before attaching a report. Pilot reports and synthetic regression
+reports stay private. No database or UI path may turn an unvalidated response,
+failed request, or missing report into a successful review.
+
+Editorial metadata is separate from the security verdict. A future metadata
+application uses the current-context fingerprint and preserves intervening manual
+edits; this UI design does not authorize stale proposals to overwrite them.

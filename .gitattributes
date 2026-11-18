@@ -1,0 +1,2 @@
+# This regression intentionally checks CRLF source citations.
+testdata/audit/regression/citation.gd -text
