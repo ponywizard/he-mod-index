@@ -751,8 +751,11 @@ the previous invocation finishes. `scripts/deploy-audit-pipeline.py` installs a
 checksummed operator bundle, pinned Modal SDK, GDRE and Bubblewrap, tests isolation
 with the service's restrictions before downtime, migrates a backup copy before the
 live database, and enables the timer after site health checks. Existing app config
-and both spending ledgers are retained. It never disables system-wide namespace
-protections; isolation must pass on the host. See
+and both spending ledgers are retained. On Ubuntu hosts restricting unprivileged
+user namespaces, it enables the distro's packaged `bwrap-userns-restrict` AppArmor
+profile before checking isolation. Custom or explicitly disabled profiles stop
+deployment for inspection. It never disables system-wide namespace protections
+or relaxes worker restrictions; isolation must pass on the host. See
 [Ubuntu's namespace restrictions](https://documentation.ubuntu.com/security/security-features/privilege-restriction/apparmor/).
 
 `audit database` checks an existing database using the application's SQLite engine;

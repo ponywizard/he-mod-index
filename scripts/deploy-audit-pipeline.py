@@ -32,6 +32,36 @@ def atomic_copy(source, target, mode=0o644, uid=0, gid=0):
         Path(name).unlink(missing_ok=True)
 
 
+def enable_bwrap_profile(root=Path("/")):
+    restriction = root / "proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+    if not restriction.exists() or restriction.read_text().strip() != "1":
+        return
+    source = root / "usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+    profiles = root / "etc/apparmor.d"
+    target = profiles / source.name
+    if source.is_symlink() or not source.is_file():
+        raise RuntimeError("Ubuntu's packaged Bubblewrap AppArmor profile is missing")
+    for directory in ("disable", "force-complain"):
+        override = profiles / directory / target.name
+        if override.exists() or override.is_symlink():
+            raise RuntimeError("Bubblewrap AppArmor profile has an operator override: " + str(override))
+    if target.is_symlink() or (target.exists() and target.read_bytes() != source.read_bytes()):
+        raise RuntimeError("Existing Bubblewrap AppArmor profile differs from the packaged profile")
+    # Do not replace a different local policy attached to the same executable.
+    for other in profiles.iterdir():
+        if other == target or not other.is_file() or other.name.startswith("."):
+            continue
+        policy = "\n".join(line.split("#", 1)[0] for line in other.read_text().splitlines())
+        if "/usr/bin/bwrap" in policy or "profile bwrap" in policy:
+            raise RuntimeError("Existing Bubblewrap AppArmor policy needs inspection: " + str(other))
+    if not target.exists():
+        atomic_copy(source, target)
+    # Use the distro's full profile, including its child capability restrictions.
+    # Never disable the global user-namespace restriction or relax the worker.
+    run("apparmor_parser", "-r", str(target), timeout=60)
+    print("Enabled packaged Bubblewrap AppArmor profile; namespace restrictions retained.", flush=True)
+
+
 def service_exists(name):
     return subprocess.run(["systemctl", "cat", name], capture_output=True).returncode == 0
 
@@ -98,6 +128,7 @@ def main():
     run("apt-get", "update", timeout=300)
     run("apt-get", "install", "-y", "bubblewrap", "apparmor-profiles", "python3-venv", timeout=600,
         env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+    enable_bwrap_profile()
     if not (tools / "venv/bin/python").exists():
         run("python3", "-m", "venv", str(tools / "venv"))
     run(str(tools / "venv/bin/python"), "-m", "pip", "install", "--disable-pip-version-check", "modal==1.6.4", timeout=600)
