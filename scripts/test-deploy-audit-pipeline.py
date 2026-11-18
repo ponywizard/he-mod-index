@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Offline deployment-policy checks; no root, server, credentials or API access."""
 import contextlib
+import fcntl
 import io
+import os
 from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -88,6 +91,61 @@ class BubblewrapProfileTest(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.enable_profile()
         self.assertEqual(self.restriction.read_text(), "1\n")
+
+
+class ServiceLockTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "audit-pipeline.lock"
+        self.lock = runpy.run_path(str(Path(__file__).with_name("deploy-audit-pipeline.py")))["service_lock"]
+        self.account = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
+
+    def test_new_lock_is_owned_by_service_and_private(self):
+        with mock.patch("os.fchown", wraps=os.fchown) as chown:
+            with self.lock(self.path, self.account):
+                self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+                chown.assert_called_once_with(mock.ANY, self.account.pw_uid, self.account.pw_gid)
+                with self.assertRaises(BlockingIOError):
+                    with self.lock(self.path, self.account):
+                        self.fail("Lock must remain exclusive")
+        with self.lock(self.path, self.account):
+            pass
+
+    def test_existing_lock_inode_and_content_retained(self):
+        self.path.write_text("marker")
+        self.path.chmod(0o644)
+        inode = self.path.stat().st_ino
+        with self.lock(self.path, self.account):
+            self.assertEqual(self.path.stat().st_ino, inode)
+            self.assertEqual(self.path.read_text(), "marker")
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_busy_lock_is_not_modified(self):
+        self.path.write_text("")
+        self.path.chmod(0o644)
+        with self.path.open("r+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with mock.patch("os.fchown") as chown:
+                with self.assertRaises(BlockingIOError):
+                    with self.lock(self.path, self.account):
+                        self.fail("Busy lock must not proceed")
+                chown.assert_not_called()
+                self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)
+
+    def test_symlink_and_hardlink_rejected(self):
+        original = self.path.with_name("original")
+        original.write_text("preserve")
+        self.path.symlink_to(original)
+        with self.assertRaises(OSError):
+            with self.lock(self.path, self.account):
+                self.fail("Symlink accepted")
+        self.path.unlink()
+        os.link(original, self.path)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected"):
+            with self.lock(self.path, self.account):
+                self.fail("Hardlink accepted")
+        self.assertEqual(original.read_text(), "preserve")
 
 
 if __name__ == "__main__":

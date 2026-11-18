@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install a checksummed audit release, validate a stopped-service snapshot, then enable its worker."""
 import argparse
+import contextlib
 import datetime
 import decimal
 import fcntl
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -66,6 +68,22 @@ def service_exists(name):
     return subprocess.run(["systemctl", "cat", name], capture_output=True).returncode == 0
 
 
+@contextlib.contextmanager
+def service_lock(path, account):
+    # Preserve the inode: replacing/unlinking a lock defeats existing holders.
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError("Unexpected service lock file: " + str(path))
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.fchown(fd, account.pw_uid, account.pw_gid)
+        os.fchmod(fd, 0o600)
+        yield
+    finally:
+        os.close(fd)
+
+
 def health(origin):
     for _ in range(15):
         try:
@@ -97,6 +115,7 @@ def check_bundle(bundle):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--repair-locks", action="store_true", help="repair service lock ownership without redeploying or invoking audits")
     options = parser.parse_args()
     bundle = Path(__file__).resolve().parent
     manifest = check_bundle(bundle)
@@ -121,6 +140,10 @@ def main():
     if decimal.Decimal(values.get("INGEST_BUDGET_USD", "0")) != 20:
         raise RuntimeError("Expected existing $20 cap; configuration was not changed")
     account = pwd.getpwnam("he-mod-index")
+    if options.repair_locks:
+        with service_lock(data / "ingest.lock", account), service_lock(data / "audit-pipeline.lock", account):
+            print(json.dumps({"lock_ownership_repaired": True, "model_calls": 0, "database_changed": False}))
+        return
     tools = app / "audit-tools"
     tools.mkdir(mode=0o755, exist_ok=True)
     # All dependency installation and isolation checks precede site downtime.
@@ -178,9 +201,7 @@ def main():
                 run("systemctl", "stop", service)
         run("systemctl", "stop", "he-mod-index.service")
         stopped = True
-        with (data / "ingest.lock").open("a") as ingest_lock, (data / "audit-pipeline.lock").open("a") as audit_lock:
-            fcntl.flock(ingest_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(audit_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with service_lock(data / "ingest.lock", account), service_lock(data / "audit-pipeline.lock", account):
             shutil.copy2(binary, backup / "he-mod-index")
             shutil.copy2(config, backup / "he-mod-index.env")
             shutil.copytree(data, backup / "data", symlinks=True)
