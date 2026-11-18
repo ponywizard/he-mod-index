@@ -16,6 +16,11 @@ Do not register accounts or call write endpoints as part of this workflow.
   Listings without imported history return an empty array; unknown IDs return 404.
   A post may be accepted as history without becoming the current release. Use
   `/api/mods/{id}` for the current version and downloads.
+- `GET /api/mods/{id}/security-review` returns a release summary and public
+  automated reports, including exact artifact hashes, download/review times,
+  findings with source citations, and coverage issues. `current_release` and
+  `fresh` distinguish current download checks from historical reports.
+  Private model context, editorial proposals and usage records are excluded.
 - `GET /api/source-posts/{post_id}/image` serves a locally cached attachment for
   a published source post; missing or unavailable attachments return an error.
 - Merged listing GET/HEAD URLs redirect to their surviving listing, including API
@@ -33,6 +38,10 @@ Listings contain `id`, `name`, `version`, `game_version`, `short_description`,
 `description`, `downloads` (ordered `filename`/`url` pairs), `repository_url`,
 `image_url`, `thumbnail_url`, `created_at`, `updated_at`, and `revision`.
 `source_url`, when present, links to the announcement on 4chan or Desuarchive.
+`search_aliases` contains generated former-name/search aliases when available.
+`security_review` contains `state`, `complete`, `checked_at`, `total` and
+`reviewed`. Its states are `not_reviewed`, `incomplete`, `stale`, `no_findings`,
+`findings`, or `red_flag`. Findings can coexist with incomplete coverage.
 Imported listings may be unreviewed. Timestamps are Unix seconds. For imported
 listings, `created_at` is the earliest accepted source post date and `updated_at`
 is the latest; editing descriptions or images does not change these dates.
@@ -54,6 +63,12 @@ checked this release; `stale` refers to an earlier release. Changing a version
 or the set of download URLs advances the revision. Descriptive, filename/order,
 and image edits retain the check. An index entry is not a guarantee of safety,
 and remote files can change at the same URL.
+
+Agent Security Review is separate from the human release check. A completed
+static review is not a safety guarantee. Encrypted content is red-flagged;
+unsupported/omitted content prevents complete coverage. All current downloads
+need fresh complete reviews for a green icon. Download checks expire after 24
+hours; changed file bytes require their own report even at the same URL.
 
 `rating`, `upvotes`, and `downvotes` are public aggregates. Anonymous reads have
 `my_vote: 0`. Reading the index does not require voting or signing in.

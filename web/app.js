@@ -45,6 +45,56 @@ function badge(m) {
   const label = m.approval === 'current' ? `Approved by ${m.approved_by} for this release` : `Approved by ${m.approved_by} for an earlier release`;
   return `<span class="approval ${m.approval === 'stale' ? 'stale' : ''}" title="${esc(label)}" aria-label="${esc(label)}">✓</span>`;
 }
+function auditStatus(s = {}) {
+  const states = {
+    no_findings: ['✅', 'Completed static review: no findings in the inspected code.'],
+    findings: ['⚠️', 'Automated review found concerns. Open the report for evidence.'],
+    red_flag: ['🚩', 'Encrypted content or a serious security finding. Open the report.'],
+    incomplete: ['❓', 'Review queued, running, incomplete, or awaiting a fresh download check.'],
+    stale: ['❓', 'An earlier release was reviewed; this release needs a review.'],
+    not_reviewed: ['❓', 'No automated security review published for this release.']
+  };
+  const [icon, text] = states[s.state] || states.not_reviewed;
+  return {icon, text: text + ((s.state === 'findings' || s.state === 'red_flag') && !s.complete ? ' Coverage is also incomplete.' : '')};
+}
+function securityBadge(m) {
+  const {icon, text} = auditStatus(m.security_review);
+  return `<a class="audit-icon" href="/mod/${m.id}#security-review" data-nav title="${esc(text)}" aria-label="Agent Security Review: ${esc(text)}"><span aria-hidden="true">${icon}</span><span class="audit-tooltip" aria-hidden="true">${esc(text)}</span></a>`;
+}
+function securityReview(m) {
+  return `<details id="security-review" class="release-history security-review"><summary><span aria-hidden="true">${auditStatus(m.security_review).icon}</span> Agent Security Review</summary><div data-audit-report><p>Loading review…</p></div></details>`;
+}
+function renderAuditReports(data) {
+  const status = auditStatus(data.summary);
+  return `<p>${esc(status.text)}</p><p class="muted">Automated static analysis, separate from human approval. Applies to the file hashes below as downloaded at the stated time; remote files can change.</p>${data.reports.map(r => `<section class="audit-artifact"><h4>${esc(r.version)} · ${link(r.url, 'Download source')}</h4><p>${r.current_release ? r.fresh ? 'Current release · Download check current' : 'Current release · Needs a fresh or completed check' : 'Earlier release'}${r.checked_at ? ` · Downloaded ${esc(new Date(r.checked_at * 1000).toLocaleString())}` : ''}</p><p>${esc(r.summary || (r.state === 'running' ? 'Review running.' : 'Waiting for the audit worker.'))}</p>${r.sha256 ? `<p class="audit-hash">SHA-256: <code>${esc(r.sha256)}</code></p>` : ''}${r.model ? `<p class="muted">${esc(r.model)} · ${esc(r.reasoning)} · Reviewed ${esc(new Date(r.reviewed_at * 1000).toLocaleString())}</p><p>Coverage: ${r.complete ? 'Supplied source reviewed; assets are hashed, not executed or decoded by the model.' : 'Incomplete. Some content or behavior could not be assessed.'}</p>` : ''}${(r.issues || []).length ? `<ul>${r.issues.map(i => `<li><code>${esc(i.path)}</code>: ${esc(i.detail)}</li>`).join('')}</ul>` : ''}${(r.findings || []).map(f => `<details class="audit-finding"><summary>${esc(f.severity)} · ${esc(f.title)}</summary><p>${esc(f.detail)}</p>${f.evidence.map(e => `<p><code>${esc(e.path)}:${e.line}</code></p><pre>${esc(e.quote)}</pre>`).join('')}</details>`).join('')}${r.scope ? `<p class="muted">${esc(r.scope)}</p>` : ''}</section>`).join('') || '<p>No reports yet.</p>'}`;
+}
+function wireSecurityReview(m) {
+  const disclosure = view.querySelector('#security-review'), content = disclosure.querySelector('[data-audit-report]');
+  let loaded = false;
+  const load = async () => {
+    if (!disclosure.open || loaded) return;
+    loaded = true;
+    try {
+      const data = await api(`/api/mods/${m.id}/security-review`);
+      if (!content.isConnected) return;
+      disclosure.querySelector('summary > span').textContent = auditStatus(data.summary).icon;
+      content.innerHTML = renderAuditReports(data);
+      if (location.hash === '#security-review') disclosure.scrollIntoView({block:'start'});
+      if (session.user?.role === 'admin') {
+        const proposals = await api(`/api/admin/mods/${m.id}/audit-editorial`);
+        if (!content.isConnected) return;
+        content.insertAdjacentHTML('beforeend', `<div class="actions"><button type="button" data-audit-recheck>Check downloads</button></div><p class="muted">Checks run in the background. Existing paid reviews are reused for identical bytes.</p>${proposals.length ? `<details><summary>Editorial suggestions (admin)</summary>${proposals.map(p => `<section><p>${esc(p.state)} · ${link(p.url, 'Download source')}</p><h4>${esc(p.proposal.name)}</h4><p>${esc(p.proposal.short_description)}</p><div class="description">${esc(p.proposal.description)}</div><p class="muted">${esc(p.proposal.rationale)}</p></section>`).join('')}</details>` : ''}`);
+        content.querySelector('[data-audit-recheck]').addEventListener('click', async event => {
+          event.target.disabled = true;
+          try {await api(`/api/admin/mods/${m.id}/security-review`, {method:'POST', body:{revision:m.revision}}); notice('Download checks queued.', true);}
+          catch (error) {notice(error.message); event.target.disabled = false;}
+        });
+      }
+    } catch (error) {if (content.isConnected) content.textContent = error.message; loaded = false;}
+  };
+  disclosure.addEventListener('toggle', load);
+  if (location.hash === '#security-review') {disclosure.open = true; load(); disclosure.scrollIntoView({block:'start'});}
+}
 function votes(m) {return `<div class="votes" data-mod="${m.id}"><button${session.user ? '' : ' disabled'} data-vote="1" aria-label="Upvote ${esc(m.name)}" aria-pressed="${m.my_vote === 1}">▲</button><span class="score" title="${m.upvotes} up / ${m.downvotes} down">${signed(m.rating)}</span><button${session.user ? '' : ' disabled'} data-vote="-1" aria-label="Downvote ${esc(m.name)}" aria-pressed="${m.my_vote === -1}">▼</button></div>`;}
 function field(label, name, value = '', options = {}) {
   const id = `field-${name}`;
@@ -75,7 +125,7 @@ function pageLink(page, label, control = '', disabled = false) {
 }
 function indexTable() {
   const terms = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = mods.filter(m => terms.every(t => `${m.name} ${m.author} ${m.short_description} ${m.description} ${m.version} ${m.game_version} ${(m.downloads || []).map(d => d.filename).join(' ')}`.toLowerCase().includes(t)));
+  const filtered = mods.filter(m => terms.every(t => `${m.name} ${m.author} ${m.short_description} ${m.description} ${m.version} ${m.game_version} ${(m.search_aliases || []).join(' ')} ${(m.downloads || []).map(d => d.filename).join(' ')}`.toLowerCase().includes(t)));
   filtered.sort((a, b) => {const av = a[sort.key], bv = b[sort.key]; const result = typeof av === 'string' ? av.localeCompare(bv) : av - bv; return result * sort.direction || b.id - a.id;});
   const pageCount = Math.max(1, Math.ceil(filtered.length / MODS_PER_PAGE));
   indexPageNumber = Math.min(Math.max(1, indexPageNumber), pageCount);
@@ -97,7 +147,7 @@ function indexTable() {
       const version = `${m.version}${m.game_version ? ` · HE ${m.game_version}` : ''}`;
       return `<tr data-index-mod="${m.id}"${expanded ? ' class="is-expanded"' : ''}>
         <td class="mod-image-cell"><div class="image-content"><a href="/mod/${m.id}" data-nav class="thumbnail-link" aria-label="View ${esc(m.name)}"><img class="thumbnail" src="${esc(m.thumbnail_url || DEFAULT_MOD_IMAGE)}" alt="" width="96" height="96" loading="lazy"></a></div></td>
-        <td class="description-cell"><div class="post-preview" id="mod-post-${m.id}"><div class="name-heading"><a class="mod-name" href="/mod/${m.id}" data-nav title="${esc(m.name)}">${esc(m.name)}</a>${badge(m)}<div class="post-header"><span class="post-author" title="${esc(m.author)}">${esc(m.author)}</span><span class="post-version" title="${esc(version)}">${esc(version)}</span></div></div><div class="post-subject">${esc(m.short_description)}</div><div class="post-body">${esc(m.description)}</div><button type="button" class="link-button post-more" data-expand-mod="${m.id}" aria-expanded="${expanded}" aria-controls="mod-post-${m.id}" hidden>${expanded ? 'Show less' : 'Show more'}</button></div></td>
+        <td class="description-cell"><div class="post-preview" id="mod-post-${m.id}"><div class="name-heading"><a class="mod-name" href="/mod/${m.id}" data-nav title="${esc(m.name)}">${esc(m.name)}</a>${badge(m)}<div class="post-header">${securityBadge(m)}<span class="post-author" title="${esc(m.author)}">${esc(m.author)}</span><span class="post-version" title="${esc(version)}">${esc(version)}</span></div></div><div class="post-subject">${esc(m.short_description)}</div><div class="post-body">${esc(m.description)}</div><button type="button" class="link-button post-more" data-expand-mod="${m.id}" aria-expanded="${expanded}" aria-controls="mod-post-${m.id}" hidden>${expanded ? 'Show less' : 'Show more'}</button></div></td>
         <td>${votes(m)}</td><td class="date">${date(m.created_at)}</td><td class="date">${date(m.updated_at)}</td>
       </tr>`;
     }).join('') : `<tr><td colspan="5" class="empty">${mods.length ? 'No matches.' : 'No mods yet.'}</td></tr>`}</tbody>
@@ -263,8 +313,9 @@ async function detailPage(id, current) {
   const [m, releases, images, updates] = await Promise.all([api(`/api/mods/${id}`), api(`/api/mods/${id}/history`), api(`/api/mods/${id}/images`), session.user?.role === 'admin' ? api(`/api/admin/mods/${id}/thread-updates`) : null]); if (current !== routeVersion) return;
   const u = session.user, owner = u && (m.user_id === u.id || u.role === 'admin');
   document.title = `${m.name} — Home: Equestria mods`;
-  view.innerHTML = `<section class="panel"><div class="detail-header"><h2>${esc(m.name)}${badge(m)}</h2><span>${esc(m.version)}</span></div><p class="detail-meta">${esc(m.author)} · Added ${date(m.created_at)} · Updated ${date(m.updated_at)}${m.game_version ? ` · Home: Equestria ${esc(m.game_version)}` : ''}</p><p>${esc(m.short_description)}</p><div class="actions">${m.repository_url ? link(m.repository_url, 'Repository') : ''}${m.source_url ? link(m.source_url, 'Source post') : ''}${votes(m)}${owner ? `<a href="/mod/${m.id}/edit" data-nav>Edit</a><button class="link-button danger" data-delete-mod="${m.id}">Remove</button>` : ''}</div><h3 class="section-title">Downloads</h3><ul class="downloads">${m.downloads.map(d => `<li>${link(d.url, d.filename)}</li>`).join('')}</ul>${m.description ? `<div class="description">${esc(m.description)}</div>` : ''}${releaseHistory(releases)}${m.approval !== 'none' ? `<p class="muted">${m.approval === 'current' ? 'Approved' : 'Earlier release approved'} by ${esc(m.approved_by)} · ${date(m.approved_at)}</p>` : ''}${u?.role === 'reviewer' ? `<div class="actions"><button data-approve="true" data-revision="${m.revision}" data-id="${m.id}">Approve this release</button>${m.approval !== 'none' ? `<button data-approve="false" data-revision="${m.revision}" data-id="${m.id}">Clear check</button>` : ''}</div>` : ''}${modGallery(images, m.name)}</section>`;
+  view.innerHTML = `<section class="panel"><div class="detail-header"><h2>${esc(m.name)}${badge(m)}</h2><span>${esc(m.version)}</span></div><p class="detail-meta">${esc(m.author)} · Added ${date(m.created_at)} · Updated ${date(m.updated_at)}${m.game_version ? ` · Home: Equestria ${esc(m.game_version)}` : ''}</p><p>${esc(m.short_description)}</p><div class="actions">${m.repository_url ? link(m.repository_url, 'Repository') : ''}${m.source_url ? link(m.source_url, 'Source post') : ''}${votes(m)}${owner ? `<a href="/mod/${m.id}/edit" data-nav>Edit</a><button class="link-button danger" data-delete-mod="${m.id}">Remove</button>` : ''}</div><h3 class="section-title">Downloads</h3><ul class="downloads">${m.downloads.map(d => `<li>${link(d.url, d.filename)}</li>`).join('')}</ul>${m.description ? `<div class="description">${esc(m.description)}</div>` : ''}${releaseHistory(releases)}${securityReview(m)}${m.approval !== 'none' ? `<p class="muted">${m.approval === 'current' ? 'Approved' : 'Earlier release approved'} by ${esc(m.approved_by)} · ${date(m.approved_at)}</p>` : ''}${u?.role === 'reviewer' ? `<div class="actions"><button data-approve="true" data-revision="${m.revision}" data-id="${m.id}">Approve this release</button>${m.approval !== 'none' ? `<button data-approve="false" data-revision="${m.revision}" data-id="${m.id}">Clear check</button>` : ''}</div>` : ''}${modGallery(images, m.name)}</section>`;
   wireGallery(images, m.name);
+  wireSecurityReview(m);
   if (updates) {
     view.querySelector('.detail-meta').insertAdjacentHTML('afterend', '<div data-thread-updates></div>');
     wireThreadUpdates(id, updates);

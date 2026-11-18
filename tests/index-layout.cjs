@@ -48,6 +48,8 @@ const mods = [
   {id: 3, name: 'Simple mod', author: 'mod_author', short_description: 'A short subject', description: 'A short description that fits.', thumbnail_url: '/uploads/test.jpg', rating: 0},
   {id: 4, name: 'No image', author: 'Anonymous', short_description: 'No long description', description: '', thumbnail_url: '', rating: 4},
 ].map(m => ({user_id: 1, revision: 1, version: '1.2.0', game_version: '0.3.0-maredev', created_at: timestamp, updated_at: timestamp + m.id, approval: 'none', upvotes: 0, downvotes: 0, my_vote: 0, downloads: [{filename: 'mod.pck', url: 'https://example.org/mod.pck'}], image_url: m.thumbnail_url ? '/uploads/test.jpg' : '', ...m}));
+for (const m of mods) m.security_review = {state: ['no_findings', 'findings', 'incomplete', 'red_flag'][m.id - 1], complete: m.id === 1, total: 1, reviewed: 1};
+const auditFixture = {summary: {state: 'findings', complete: false}, reports: [{version:'1.2.0', url:'https://example.org/mod.pck', current_release:true, fresh:true, sha256:'a'.repeat(64), checked_at:timestamp, reviewed_at:timestamp, model:'gpt-6.2-sol', reasoning:'xhigh', state:'findings', complete:false, summary:'A suspicious call.', scope:'Static review only.', issues:[{path:'native.dll',detail:'Opaque content remains.'}], findings:[{severity:'high',title:'Example finding',detail:'<img src=x onerror="window.unsafe=true">',evidence:[{path:'main.gd',line:2,quote:'<script>window.unsafe=true</script>'}]}]}]};
 const gallery = [1, 2, 3].map(n => ({image_url: `/uploads/gallery-${n}.jpg`, thumbnail_url: `/uploads/gallery-${n}-thumb.jpg`, source_url: `https://desuarchive.org/mlp/thread/40000000/#4000000${n}`, version: `${n}.0`, description: n === 1 ? '<img src=x onerror="window.unsafe=true"> Source image' : `Screenshot for version ${n}.0`, posted_at: timestamp + n}));
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGpcAAAAASUVORK5CYII=', 'base64');
 const files = new Map(['index.html', 'app.js', 'editor.js', 'style.css', 'default-mod.png'].map(name => [name, fs.readFileSync(path.join(root, 'web', name))]));
@@ -98,6 +100,8 @@ async function screenshot(name) {
     }
     else if (url.pathname === '/api/admin/imports') body = Buffer.from(JSON.stringify(pendingImport ? [importFixture] : []));
     else if (url.pathname === '/api/admin/imports/10') {publishedImport = JSON.parse(request.request.postData); pendingImport = false; body = Buffer.from('{"id":1,"warning":""}');}
+    else if (/^\/api\/mods\/\d+\/security-review$/.test(url.pathname)) body = Buffer.from(JSON.stringify(auditFixture));
+    else if (/^\/api\/admin\/mods\/\d+\/audit-editorial$/.test(url.pathname)) body = Buffer.from('[]');
     else if (/^\/api\/mods\/\d+\/images$/.test(url.pathname)) body = Buffer.from(JSON.stringify(url.pathname.includes('/1/') ? gallery : url.pathname.includes('/3/') ? [gallery[0]] : []));
     else if (/^\/api\/mods\/\d+\/history$/.test(url.pathname)) body = Buffer.from(JSON.stringify([{version: '1.0', posted_at: timestamp, source_url: 'https://desuarchive.org/mlp/thread/1/#2', source: importFixture.source, short_description: 'Original release', description: '<img src=x onerror="window.unsafe=true"> Historical notes', downloads: mods[0].downloads}]));
     else if (url.pathname === '/api/mods') body = Buffer.from(JSON.stringify(catalog));
@@ -130,6 +134,20 @@ async function screenshot(name) {
   assert.equal(await evaluate("document.querySelector('[data-index-mod=\"2\"] .post-more').hidden"), false);
   assert(await evaluate("{const body = document.querySelector('[data-index-mod=\"1\"] .post-body'); body.clientHeight <= parseInt(getComputedStyle(body).webkitLineClamp) * parseFloat(getComputedStyle(body).lineHeight);}"), 'Text is visible below the clamped last line');
   assert.equal(await evaluate('window.unsafe'), undefined);
+  assert.equal(await evaluate("document.querySelectorAll('.post-header .audit-icon').length"), 4);
+  assert.equal(await evaluate("document.querySelector('[data-index-mod=\"1\"] .audit-icon > span').textContent"), '✅');
+  await evaluate("document.querySelector('[data-index-mod=\"1\"] .audit-icon').focus()");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-index-mod=\"1\"] .audit-tooltip')).display"), 'block');
+  await evaluate("document.querySelector('[data-index-mod=\"1\"] .audit-icon').click()");
+  await until("Boolean(document.querySelector('.audit-finding'))");
+  assert.equal(await evaluate("document.querySelector('#security-review').open"), true);
+  assert.equal(await evaluate("document.querySelector('#security-review > summary > span').textContent"), '⚠️');
+  assert.equal(await evaluate("document.querySelector('.audit-finding pre').textContent"), '<script>window.unsafe=true</script>');
+  assert.equal(await evaluate('window.unsafe'), undefined);
+  assert.equal(await evaluate("document.querySelector('[data-audit-recheck]')"), null);
+  await screenshot('security-review.png');
+  await evaluate("document.querySelector('nav a[href=\"/\"]').click()");
+  await until("document.querySelectorAll('[data-index-mod]').length === 4");
   await screenshot('index-desktop.png');
   const collapsed = await evaluate("document.querySelector('[data-index-mod=\"1\"]').getBoundingClientRect().height");
   await evaluate("document.querySelector('[data-expand-mod=\"1\"]').click()");
@@ -159,6 +177,7 @@ async function screenshot(name) {
   await until("Boolean(document.querySelector('.detail-header'))");
   assert.equal(await evaluate("document.querySelectorAll('#view img:not([data-source-image])').length"), 0);
   assert.equal(await evaluate("document.querySelector('.mod-gallery')"), null);
+  assert.equal(await evaluate("document.querySelector('#security-review').open"), false);
   assert.equal(await evaluate("document.querySelector('.release-history summary').textContent"), 'Post history (1)');
   await evaluate("document.querySelector('.release-history summary').click()");
   assert.equal(await evaluate("document.querySelector('.release-history .description').textContent"), '<img src=x onerror="window.unsafe=true"> Historical notes');

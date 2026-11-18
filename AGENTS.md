@@ -44,17 +44,22 @@
   infer provenance from the latest mod version or an arbitrary manual cover.
   Retain historical images on automatic updates; remove all files on mod/user
   deletion, preserve attribution on crops, and never resurrect explicit removals.
-- The audit pilot is CLI-only and dry-run. Package code never runs: inspect in a
+- `audit review`, comparisons and regressions remain dry-run. `audit process`
+  is the authorized automatic worker: publish exact-byte, release-bound security
+  reports separately from human approval. Package code never runs: inspect in a
   networkless, read-only worker with no keys or database mounted. Encrypted
   content is immediately red-flagged; unsupported or omitted code is incomplete.
   Hash exact artifacts and retain attempt markers so crashes cannot silently
   repeat paid reviews. Reuse the ingestion usage ledger and the $20 cumulative
   cap; never reset spend or create an independent live audit budget.
-- Audit metadata proposals use current operator edits and accepted history as
-  context, with a separate context fingerprint to detect stale proposals. The
-  operator permits eventual automatic editorial improvements, but this pilot
-  only produces reports. Audits never grant human release approval. A future
-  Agent Reviewed badge must be separate and bound to exact downloaded bytes.
+- Audit metadata uses current operator edits and accepted history as context.
+  Apply editorial proposals automatically only for a complete, single-download
+  review with no findings and a still-matching context fingerprint. Hold other
+  proposals for admins. Preserve ownership, release revision, dates, human checks
+  and intervening manual edits. Never reset paused import provenance.
+  Green security icons require every current download to have fresh complete
+  coverage; check bytes again after 24 hours or a release change. Preserve stale
+  reports as history, and never claim current safety from a previous file hash.
 - Explicitly requested model comparisons may review the same artifact once per
   model/reasoning setting, using the frozen original prompt and listing/history context.
   Keep their reports/attempt markers separate from the baseline, but use the same
@@ -63,7 +68,7 @@
   Keep golden expectations outside model inputs and distinguish mock test results
   from paid model evaluations. Preserve failed reports and durable attempts across
   reruns. Regression calls share the same ingestion ledger and cumulative $20 cap.
-- Modal recovery is CLI-only preprocessing. Only bounded scene bytes from the
+- Modal recovery is worker/CLI preprocessing. Only bounded scene bytes from the
   isolated inspector enter a network-blocked VM; credentials and the site database
   stay outside. Preserve original/recovered/projected hashes, retain opaque-content
   issues, and reject stale paid-review evidence. Cache conversions and durable

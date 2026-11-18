@@ -675,7 +675,7 @@ safety. Results are `no_findings`, `findings`, `incomplete`, or `red_flag`.
 Only completed model output with full text coverage and verifiable source
 quotes can produce `no_findings`; failures and budget exhaustion cannot.
 
-`audit review` requires an **existing** schema-10 database and shares its
+`audit review` requires an **existing** schema-11 database and shares its
 `ingest_usage` ledger and lock. It never creates a separate live spending pool,
 migrates schema, provisions accounts or writes listings. The cap is cumulative
 across ingestion and audits and cannot exceed **$20** in this pilot. Every
@@ -695,14 +695,70 @@ ledger. It stores a persistent pilot allowance of at most $6 **inside** the $20
 cap. The site remains online and its configuration is untouched. Inspectors run
 locally before staging; the server only receives their validated reports and
 calls the model. Synthetic clean, injection and suspicious-data-flow fixtures
-live under `testdata/audit/`; they are never executed. A public Agent Reviewed
-badge and automatic metadata application follow only after evaluating this
-pilot, and will remain separate from human release approval.
+live under `testdata/audit/`; they are never executed. The automatic security-review integration below publishes separate reports and
+never grants human release approval.
 
 Primary references: [Astra pricing](https://developers.openai.com/api/docs/models/gpt-6.2-astra),
 [cache-write controls](https://developers.openai.com/api/docs/guides/prompt-caching),
 [included API credits](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions),
 [Godot PCK reader](https://github.com/godotengine/godot/blob/master/core/io/file_access_pack.cpp).
+
+## Automatic security reviews
+
+`audit process` discovers current releases into a durable schema-11 job queue,
+checks one download per invocation, and publishes validated Sol xhigh reports.
+New/changed releases are discovered on the next invocation. Existing releases
+are re-fetched after 24 hours so same-URL replacements cannot indefinitely retain
+an old verdict. The public green icon expires when that download check expires.
+All download URLs must have current complete coverage before a release is green.
+
+```sh
+DATA_DIR=/path/to/existing/data ./he-mod-index audit process --queue-only
+DATA_DIR=/path/to/existing/data ./he-mod-index audit process --limit 1 --budget 20 \
+  --python /path/to/modal-venv/bin/python \
+  --bridge scripts/modal-recovery.py --gdre-zip /path/to/gdre.zip \
+  --modal-env /path/to/private-modal.env
+```
+
+The worker uses the same ingestion usage ledger and **$20 cumulative OpenAI cap**.
+Modal's existing persistent cache/ledger retains the **$15 UTC-month cap**. Reuse
+the same production recovery cache; do not run a separate local live ledger after
+moving it to the server. One worker runs at a time. It coordinates with ingestion
+through the existing lock; the website continues serving requests during reviews.
+Packages are downloaded with pinned public-IP checks, hashed, inspected in a
+networkless Bubblewrap child, and optionally recovered in the existing Modal VM.
+Landing pages are held as unsupported instead of being mistaken for mod source.
+An interrupted/failed paid attempt is not automatically repeated for identical
+bytes. Failed jobs retry the download check after 24 hours, reusing the durable
+attempt/report. Existing real-package Sol xhigh pilot reports are revalidated and
+adopted without another model call; synthetic regressions are never published.
+
+The index shows a linked ✅/⚠️/❓/🚩 icon in the post header. Detail pages keep
+**Agent Security Review** collapsed beside Post history, above the image gallery.
+Hover/focus explains the icon. Direct review links open the disclosure. Findings,
+coverage, model, exact hashes and timestamps are visible inside; human approval
+remains separate. Reports do not assert that remotely hosted files stay unchanged.
+
+Complete, clean, single-download reviews can improve names/descriptions and search
+aliases. A current-context comparison protects edits/history changes made during
+the audit. Dates, releases, ownership and human checks remain unchanged. Other
+editorial proposals stay in the admin disclosure. Admin sessions may use **Check
+downloads** to queue a fresh fetch; this does not force another paid review of
+identical bytes. Tokens cannot use that action or view private editorial proposals.
+
+`deploy/he-mod-index-audit.service` and `.timer` run one job every two minutes after
+the previous invocation finishes. `scripts/deploy-audit-pipeline.py` installs a
+checksummed operator bundle, pinned Modal SDK, GDRE and Bubblewrap, tests isolation
+with the service's restrictions before downtime, migrates a backup copy before the
+live database, and enables the timer after site health checks. Existing app config
+and both spending ledgers are retained. It never disables system-wide namespace
+protections; isolation must pass on the host. See
+[Ubuntu's namespace restrictions](https://documentation.ubuntu.com/security/security-features/privilege-restriction/apparmor/).
+
+`audit database` checks an existing database using the application's SQLite engine;
+`audit database --migrate` explicitly applies versioned migrations. Stop the site
+and worker and take a consistent backup before using the migration option. It does
+not provision accounts or call a model.
 
 ## Audit regression collection
 
@@ -753,9 +809,8 @@ existing service account and ledger, and exports reports privately. It leaves th
 site online; ingestion waits on its normal lock during evaluation. Go unit tests
 use a mock API and do not assert that the actual model passed.
 
-The planned folded public report and index status icon are specified in
-[Agent Security Review UI](docs/AUDIT_REVIEW_UI.md). Publishing validated reports
-bound to the exact current release is a separate integration step.
+The folded public report and index status icon are specified in
+[Agent Security Review UI](docs/AUDIT_REVIEW_UI.md).
 
 ## Development
 

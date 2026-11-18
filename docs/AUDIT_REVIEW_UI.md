@@ -1,7 +1,7 @@
 # Agent Security Review
 
-Accepted UI direction for the public audit integration. The current CLI pilot
-and regression collection do **not** publish reports or change listing copy.
+The public integration uses `audit process`; pilot review/comparison/regression
+commands still do **not** publish reports or change listing copy.
 
 Keep the index compact: put a linked status emoji in `post-header`, beside the
 author/version. It opens the mod's **Agent Security Review** disclosure. On the
@@ -44,6 +44,7 @@ and recheck it before attaching a report. Pilot reports and synthetic regression
 reports stay private. No database or UI path may turn an unvalidated response,
 failed request, or missing report into a successful review.
 
-Editorial metadata is separate from the security verdict. A future metadata
-application uses the current-context fingerprint and preserves intervening manual
-edits; this UI design does not authorize stale proposals to overwrite them.
+Editorial metadata is separate from the security verdict. The worker applies
+proposals only for complete single-download reviews with no findings and a
+matching current-context fingerprint. Other proposals are visible only to admins
+inside the disclosure. Intervening manual edits remain intact.

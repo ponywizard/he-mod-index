@@ -1,0 +1,29 @@
+[Unit]
+Description=Home Equestria automated security review worker
+After=network-online.target he-mod-index.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=he-mod-index
+Group=he-mod-index
+WorkingDirectory=/srv/he-mod-index
+EnvironmentFile=/etc/he-mod-index.env
+Environment=HOME=/srv/he-mod-index/data/audit-home
+Environment=AUDIT_PYTHON=/srv/he-mod-index/audit-tools/venv/bin/python
+Environment=AUDIT_MODAL_BRIDGE=/srv/he-mod-index/audit-tools/modal-recovery.py
+Environment=AUDIT_GDRE_ZIP=/srv/he-mod-index/audit-tools/gdre.zip
+Environment=AUDIT_MODAL_ENV=/etc/he-mod-index-modal.env
+ExecStart=/srv/he-mod-index/he-mod-index audit process --limit 1 --budget 20
+TimeoutStartSec=25min
+TimeoutStopSec=15s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/he-mod-index/data
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+

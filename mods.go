@@ -24,22 +24,24 @@ type modInput struct {
 }
 type mod struct {
 	modInput
-	ID           int64    `json:"id"`
-	UserID       int64    `json:"user_id"`
-	Author       string   `json:"author"`
-	CreatedAt    int64    `json:"created_at"`
-	UpdatedAt    int64    `json:"updated_at"`
-	Revision     int64    `json:"revision"`
-	Approval     string   `json:"approval"`
-	ApprovedBy   string   `json:"approved_by"`
-	ApprovedAt   int64    `json:"approved_at"`
-	Rating       int      `json:"rating"`
-	Upvotes      int      `json:"upvotes"`
-	Downvotes    int      `json:"downvotes"`
-	MyVote       int      `json:"my_vote"`
-	ThumbnailURL string   `json:"thumbnail_url"`
-	ImageCrop    cropRect `json:"image_crop"`
-	SourceURL    string   `json:"source_url"`
+	SecurityReview auditPublicSummary `json:"security_review"`
+	SearchAliases  []string           `json:"search_aliases,omitempty"`
+	ID             int64              `json:"id"`
+	UserID         int64              `json:"user_id"`
+	Author         string             `json:"author"`
+	CreatedAt      int64              `json:"created_at"`
+	UpdatedAt      int64              `json:"updated_at"`
+	Revision       int64              `json:"revision"`
+	Approval       string             `json:"approval"`
+	ApprovedBy     string             `json:"approved_by"`
+	ApprovedAt     int64              `json:"approved_at"`
+	Rating         int                `json:"rating"`
+	Upvotes        int                `json:"upvotes"`
+	Downvotes      int                `json:"downvotes"`
+	MyVote         int                `json:"my_vote"`
+	ThumbnailURL   string             `json:"thumbnail_url"`
+	ImageCrop      cropRect           `json:"image_crop"`
+	SourceURL      string             `json:"source_url"`
 }
 
 func validURL(s string) bool {
@@ -133,6 +135,10 @@ func (a *app) listMods(w http.ResponseWriter, r *http.Request) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	rows.Close()
+	if err = a.attachAuditSummaries(list); err != nil {
+		return err
+	}
 	return writeJSON(w, 200, list)
 }
 func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
@@ -152,7 +158,11 @@ func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, 200, m)
+	list := []mod{m}
+	if err = a.attachAuditSummaries(list); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, list[0])
 }
 func (a *app) createMod(w http.ResponseWriter, r *http.Request) error {
 	i, err := a.require(r, false)

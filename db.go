@@ -37,7 +37,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 10
+const schemaVersion = 11
 
 func migrateDB(db *sql.DB) (err error) {
 	// Table rebuilds require foreign_keys to be disabled before the transaction.
@@ -172,6 +172,12 @@ func migrateDB(db *sql.DB) (err error) {
 		if _, err = tx.Exec(schemaV10); err != nil {
 			return err
 		}
+		version = 10
+	}
+	if version == 10 {
+		if _, err = tx.Exec(schemaV11); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("PRAGMA foreign_key_check")
 	if err != nil {
@@ -191,6 +197,25 @@ func migrateDB(db *sql.DB) (err error) {
 
 // An admin may opt a modder-owned listing into thread updates, or pause any
 // listing. Missing overrides retain the original importer-owned-only default.
+const schemaV11 = `
+CREATE TABLE IF NOT EXISTS audit_jobs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ mod_id INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL, version TEXT NOT NULL, url TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','running','done','failed')),
+ sha256 TEXT NOT NULL DEFAULT '', checked_at INTEGER NOT NULL DEFAULT 0,
+ next_check_at INTEGER NOT NULL DEFAULT 0, report_json TEXT NOT NULL DEFAULT '',
+ error TEXT NOT NULL DEFAULT '', metadata_state TEXT NOT NULL DEFAULT '',
+ UNIQUE(mod_id,revision,url)
+);
+CREATE INDEX IF NOT EXISTS audit_jobs_due ON audit_jobs(next_check_at,id);
+CREATE TABLE IF NOT EXISTS mod_audit_aliases (
+ mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,
+ aliases_json TEXT NOT NULL DEFAULT '[]'
+);
+PRAGMA user_version=11;
+`
+
 const schemaV10 = `
 CREATE TABLE IF NOT EXISTS mod_thread_updates (
  mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for Home Equestria releases to audit
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+Unit=he-mod-index-audit.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,425 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+)
+
+const auditCheckLifetime = 24 * time.Hour
+
+type auditJob struct {
+	ID, ModID, Revision              int64
+	Version, URL, State, SHA256      string
+	CheckedAt, NextCheckAt           int64
+	ReportJSON, Error, MetadataState string
+}
+
+const auditJobSelect = `SELECT id,mod_id,revision,version,url,state,sha256,checked_at,next_check_at,report_json,error,metadata_state FROM audit_jobs `
+
+func scanAuditJob(s scanner) (j auditJob, err error) {
+	err = s.Scan(&j.ID, &j.ModID, &j.Revision, &j.Version, &j.URL, &j.State, &j.SHA256, &j.CheckedAt, &j.NextCheckAt, &j.ReportJSON, &j.Error, &j.MetadataState)
+	return
+}
+
+// Discovery covers every write path (manual, import, history/merge) without
+// granting an upload token permission to call the worker or spend directly.
+func (a *app) queueAudits(ctx context.Context) error {
+	rows, err := a.db.QueryContext(ctx, `SELECT id,revision,version,downloads_json FROM mods ORDER BY updated_at DESC,id DESC`)
+	if err != nil {
+		return err
+	}
+	var jobs []auditJob
+	for rows.Next() {
+		var j auditJob
+		var raw string
+		if err = rows.Scan(&j.ModID, &j.Revision, &j.Version, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		var downloads []download
+		if err = json.Unmarshal([]byte(raw), &downloads); err != nil {
+			rows.Close()
+			return err
+		}
+		for _, d := range downloads {
+			j.URL = d.URL
+			jobs = append(jobs, j)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		// The listing might change or disappear between discovery and insertion.
+		_, err = a.db.ExecContext(ctx, `INSERT OR IGNORE INTO audit_jobs(mod_id,revision,version,url) SELECT id,revision,version,? FROM mods WHERE id=? AND revision=?`, j.URL, j.ModID, j.Revision)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *app) nextAuditJob(ctx context.Context) (auditJob, error) {
+	return scanAuditJob(a.db.QueryRowContext(ctx, auditJobSelect+`WHERE next_check_at<=? AND EXISTS(SELECT 1 FROM mods m WHERE m.id=audit_jobs.mod_id AND m.revision=audit_jobs.revision) ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END,id LIMIT 1`, time.Now().Unix()))
+}
+
+func auditHasURL(c auditContext, j auditJob) bool {
+	if c.ModID != j.ModID || c.Revision != j.Revision {
+		return false
+	}
+	for _, d := range c.Listing.Downloads {
+		if d.URL == j.URL {
+			return true
+		}
+	}
+	return false
+}
+
+type auditPipelineDeps struct {
+	Fetch   func(context.Context, string) ([]byte, error)
+	Inspect func(context.Context, string) (auditInspection, error)
+	Review  func(context.Context, auditInspection, auditContext) (auditReport, error)
+}
+
+// Landing pages are not source packages. Never pay a model to audit a host's
+// HTML page and accidentally publish a green badge for the mod behind it.
+func auditPackageSupported(b []byte, rawURL string) bool {
+	if bytes.HasPrefix(b, []byte("GDPC")) || bytes.HasPrefix(b, []byte("GDEC")) || bytes.HasPrefix(b, []byte("PK\x03\x04")) || bytes.HasPrefix(b, []byte("PK\x05\x06")) {
+		return true
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || len(b) == 0 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(u.Path))
+	if ext != ".gd" && ext != ".gdscript" {
+		return false
+	}
+	t := strings.ToLower(strings.TrimSpace(string(b)))
+	return !strings.HasPrefix(t, "<")
+}
+
+func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelineDeps) error {
+	c, err := a.auditListingContext(ctx, j.ModID)
+	if err != nil {
+		return err
+	}
+	if !auditHasURL(c, j) {
+		return nil
+	}
+	c.ArtifactURL = j.URL
+	if _, err = a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='running',error='',metadata_state='' WHERE id=?`, j.ID); err != nil {
+		return err
+	}
+	fail := func(message string) error {
+		_, e := a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='failed',error=?,next_check_at=? WHERE id=?`, message, time.Now().Add(auditCheckLifetime).Unix(), j.ID)
+		return e
+	}
+	b, err := deps.Fetch(ctx, j.URL)
+	if err != nil {
+		return fail("Download unavailable or blocked. No current review established.")
+	}
+	hash := auditHash(b)
+	checked := time.Now().Unix()
+	// Immediately revoke any earlier hash's verdict, including same-URL replacements.
+	if _, err = a.db.ExecContext(ctx, `UPDATE audit_jobs SET sha256=?,checked_at=?,report_json='',error='' WHERE id=?`, hash, checked, j.ID); err != nil {
+		return err
+	}
+	if !auditPackageSupported(b, j.URL) {
+		return fail("Download is not a supported package or direct source file. A direct PCK, ZIP or GDScript download is required.")
+	}
+	temp, err := os.MkdirTemp("", "he-pipeline-")
+	if err != nil {
+		return fail("Could not prepare isolated inspection.")
+	}
+	defer os.RemoveAll(temp)
+	file := filepath.Join(temp, "package")
+	if err = os.WriteFile(file, b, 0400); err != nil {
+		return fail("Could not prepare isolated inspection.")
+	}
+	in, err := deps.Inspect(ctx, file)
+	if err != nil {
+		return fail("Isolated inspection failed. No unsandboxed fallback was used.")
+	}
+	if in.SHA256 != hash || validateAuditInspection(in) != nil {
+		return fail("Inspection did not match the downloaded artifact.")
+	}
+	// Take current edits/history immediately before the model request. Never pay
+	// for a release already removed or superseded while downloading/inspecting.
+	latest, readErr := a.auditListingContext(ctx, j.ModID)
+	if readErr != nil || !auditHasURL(latest, j) {
+		return fail("Release changed before review; the current release will be queued separately.")
+	}
+	latest.ArtifactURL = j.URL
+	c = latest
+	r, reviewErr := deps.Review(ctx, in, c)
+	noSource := true
+	for _, f := range in.Files {
+		if f.Kind == "text" {
+			noSource = false
+		}
+	}
+	localIncomplete := noSource && r.State == "incomplete" && r.Result == nil && r.Error == "No readable source files"
+	if reviewErr != nil || r.Error != "" && !localIncomplete {
+		return fail("Review could not be validated or completed. Paid attempts are retained; no automatic retry is made for the same bytes.")
+	}
+	if r.SHA256 != hash || r.Model != "gpt-6.2-sol" || r.Reasoning != "xhigh" {
+		return fail("Review identity did not match the downloaded artifact.")
+	}
+	// Recheck the saved result against exact evidence, even on a cache hit.
+	verified, err := revalidateAudit(in, r, r.Result)
+	if localIncomplete {
+		verified = r
+		verified.Error = ""
+		verified.ValidationVersion = auditValidationVersion
+		verified.Issues = in.Issues
+	} else if err != nil {
+		return fail("Saved review failed evidence validation.")
+	}
+	verified.MetadataCurrent = r.ContextSHA256 == auditContextHash(c)
+	encoded, err := json.Marshal(verified)
+	if err != nil {
+		return err
+	}
+	if _, err = a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='done',report_json=?,error='',next_check_at=?,metadata_state='held' WHERE id=? AND sha256=?`, string(encoded), checked+int64(auditCheckLifetime/time.Second), j.ID, hash); err != nil {
+		return err
+	}
+	return a.applyAuditMetadata(ctx, j, verified)
+}
+
+func (a *app) applyAuditMetadata(ctx context.Context, j auditJob, r auditReport) error {
+	if r.State != "no_findings" || len(r.Issues) != 0 || r.Result == nil || !r.MetadataCurrent || len(r.Context.Listing.Downloads) != 1 {
+		return nil
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	m, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", 0, j.ModID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	history, err := readModHistory(ctx, tx, m.ID)
+	if err != nil {
+		return err
+	}
+	c := auditContext{ModID: m.ID, Revision: m.Revision, ArtifactURL: j.URL, Listing: m.modInput, AcceptedHistory: history}
+	if !auditHasURL(c, j) || auditContextHash(c) != r.ContextSHA256 {
+		if _, err = tx.ExecContext(ctx, `UPDATE audit_jobs SET metadata_state='stale' WHERE id=?`, j.ID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	proposal := r.Result.Metadata
+	in := m.modInput
+	in.Name, in.ShortDescription, in.Description = proposal.Name, proposal.ShortDescription, proposal.Description
+	if err = in.validate(m.ID); err != nil {
+		return nil
+	}
+	var collisions int
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mods WHERE id<>? AND name=? COLLATE NOCASE`, m.ID, in.Name).Scan(&collisions); err != nil {
+		return err
+	}
+	if collisions != 0 {
+		return nil
+	}
+	oldFingerprint := fingerprint(m)
+	// Editorial changes do not change dates, ownership, releases or human checks.
+	if _, err = tx.ExecContext(ctx, `UPDATE mods SET name=?,short_description=?,description=? WHERE id=?`, in.Name, in.ShortDescription, in.Description, m.ID); err != nil {
+		return err
+	}
+	m.modInput = in
+	// Keep an existing automatic-import chain, but never unpause a manual edit.
+	if _, err = tx.ExecContext(ctx, `UPDATE mod_sources SET fingerprint=? WHERE mod_id=? AND fingerprint=?`, fingerprint(m), m.ID, oldFingerprint); err != nil {
+		return err
+	}
+	aliases, _ := json.Marshal(proposal.Aliases)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO mod_audit_aliases(mod_id,aliases_json) VALUES(?,?) ON CONFLICT(mod_id) DO UPDATE SET aliases_json=excluded.aliases_json`, m.ID, string(aliases)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE audit_jobs SET metadata_state='applied' WHERE id=?`, j.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func auditPipelineLock(dir string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, "audit-pipeline.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, errors.New("another audit worker is running")
+	}
+	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+}
+
+// Bring prior real-package Sol xhigh evidence forward without paying again.
+// Synthetic regressions are intentionally not eligible for public publication.
+func adoptAuditPilot(dir, cache, hash string) error {
+	target := filepath.Join(cache, hash)
+	if _, err := os.Stat(filepath.Join(target, "attempt.json")); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	source := filepath.Join(dir, "audits", "comparisons", "gpt-6.2-sol", "xhigh", hash)
+	var saved auditReport
+	if err := auditReadJSON(filepath.Join(source, "report.json"), &saved); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if saved.Model != "gpt-6.2-sol" || saved.Reasoning != "xhigh" || saved.Context.ModID <= 0 || saved.SHA256 != hash {
+		return errors.New("prior audit identity mismatch")
+	}
+	var in auditInspection
+	if err := auditReadJSON(filepath.Join(source, "inspection.json"), &in); err != nil {
+		return err
+	}
+	result := saved.Result
+	if result == nil {
+		var raw auditModelResult
+		if err := auditReadJSON(filepath.Join(source, "model-output.json"), &raw); err == nil {
+			result = &raw
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	verified, validationErr := revalidateAudit(in, saved, result)
+	if err := auditWriteJSON(filepath.Join(target, "attempt.json"), saved); err != nil {
+		return err
+	}
+	if err := auditWriteJSON(filepath.Join(target, "inspection.json"), in); err != nil {
+		return err
+	}
+	if validationErr != nil {
+		return nil
+	} // Durable marker blocks repeating a failed call.
+	verified.Cached = true
+	return auditWriteJSON(filepath.Join(target, "report.json"), verified)
+}
+
+func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("audit process", flag.ContinueOnError)
+	fs.SetOutput(out)
+	limit := fs.Int("limit", 1, "maximum downloads checked this invocation")
+	queueOnly := fs.Bool("queue-only", false, "discover releases without downloads or model calls")
+	budget := fs.Float64("budget", 20, "shared cumulative OpenAI ceiling, at most $20")
+	python := fs.String("python", env("AUDIT_PYTHON", "python3"), "Python with pinned Modal SDK")
+	bridge := fs.String("bridge", env("AUDIT_MODAL_BRIDGE", "scripts/modal-recovery.py"), "trusted recovery controller")
+	gdre := fs.String("gdre-zip", os.Getenv("AUDIT_GDRE_ZIP"), "pinned GDRE ZIP; empty disables recovery")
+	modalEnv := fs.String("modal-env", env("AUDIT_MODAL_ENV", ".env"), "Modal credential file, never sent to guest")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *limit < 1 || *limit > 20 || math.IsNaN(*budget) || math.IsInf(*budget, 0) || *budget <= 0 || *budget > 20 {
+		return errors.New("invalid audit process flags or cap")
+	}
+	dir := env("DATA_DIR", "data")
+	db, err := openAuditLedger(dir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	a := &app{db: db, cfg: config{DataDir: dir}}
+	unlock, err := auditPipelineLock(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err = a.queueAudits(ctx); err != nil {
+		return err
+	}
+	if *queueOnly {
+		return json.NewEncoder(out).Encode(map[string]any{"queued": true, "model_calls": 0})
+	}
+	// Avoid starting work while ingestion owns the shared ledger workflow. A busy
+	// poll leaves jobs pending rather than failing them for a full day.
+	unlockIngest, err := a.ingestionLock()
+	if err != nil {
+		return err
+	}
+	defer unlockIngest()
+	// With the exclusive worker lock, any prior running row was interrupted.
+	if _, err = db.ExecContext(ctx, `UPDATE audit_jobs SET state='failed',error='Worker interrupted; review coverage is incomplete.',next_check_at=? WHERE state='running'`, time.Now().Add(auditCheckLifetime).Unix()); err != nil {
+		return err
+	}
+	client, err := newModelClient(a, "gpt-6.2-sol", int64(math.Floor(*budget*1e6)), "")
+	if err != nil {
+		return err
+	}
+	client.reasoning, client.maxOutput = "xhigh", 24000
+	client.client.Timeout = 8 * time.Minute
+	client.client.Transport.(*http.Transport).ResponseHeaderTimeout = 8 * time.Minute
+	cache := filepath.Join(dir, "audits", "pipeline-sol-xhigh-v1")
+	deps := auditPipelineDeps{Fetch: fetchAuditPackage}
+	deps.Inspect = func(ctx context.Context, file string) (auditInspection, error) {
+		// Once paid, freeze the inspection/recovery evidence as well as the bytes.
+		b, err := auditReadFile(file, auditMaxPackage)
+		if err != nil {
+			return auditInspection{}, err
+		}
+		var prior auditInspection
+		if err = adoptAuditPilot(dir, cache, auditHash(b)); err != nil {
+			return prior, err
+		}
+		if err = auditReadJSON(filepath.Join(cache, auditHash(b), "inspection.json"), &prior); err == nil {
+			return prior, validateAuditInspection(prior)
+		} else if !os.IsNotExist(err) {
+			return prior, err
+		}
+		if *gdre == "" {
+			return sandboxAuditInspect(ctx, file)
+		}
+		output := filepath.Join(filepath.Dir(file), "inspection.json")
+		err = runAuditRecovery(ctx, []string{"--file", file, "--out", output, "--python", *python, "--bridge", *bridge, "--gdre-zip", *gdre, "--env-file", *modalEnv, "--cache", filepath.Join(dir, "audits", "modal-recovery")}, io.Discard)
+		var in auditInspection
+		// Failed recovery saves conservative coverage. It may still be reviewed,
+		// but can never produce a complete clean badge.
+		if readErr := auditReadJSON(output, &in); readErr != nil {
+			return in, errors.Join(err, readErr)
+		}
+		return in, validateAuditInspection(in)
+	}
+	deps.Review = func(ctx context.Context, in auditInspection, c auditContext) (auditReport, error) {
+		return reviewAudit(ctx, client, cache, in, c)
+	}
+	for n := 0; n < *limit; n++ {
+		j, err := a.nextAuditJob(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err = a.processAuditJob(ctx, j, deps); err != nil {
+			return err
+		}
+		if err = json.NewEncoder(out).Encode(map[string]any{"job_id": j.ID, "mod_id": j.ModID}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
