@@ -39,16 +39,28 @@ type auditIssue struct {
 	Detail string `json:"detail"`
 }
 type auditInspection struct {
-	Policy string       `json:"policy"`
-	SHA256 string       `json:"sha256"`
-	Size   int          `json:"size"`
-	Files  []auditFile  `json:"files"`
-	Issues []auditIssue `json:"issues"`
+	Policy   string                    `json:"policy"`
+	SHA256   string                    `json:"sha256"`
+	Size     int                       `json:"size"`
+	Files    []auditFile               `json:"files"`
+	Issues   []auditIssue              `json:"issues"`
+	Recovery []auditRecoveryProvenance `json:"recovery,omitempty"`
 }
 type auditInspector struct {
 	auditInspection
 	expanded, textBytes int
 	textHashes          map[string]string
+	resources           *[]auditResource
+}
+
+type auditResource struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Data   []byte `json:"data"`
+}
+type auditResourceInspection struct {
+	Inspection auditInspection `json:"inspection"`
+	Resources  []auditResource `json:"resources"`
 }
 
 func auditHash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -58,8 +70,10 @@ func (s *auditInspector) issue(p, code, detail string) {
 	}
 }
 
-func inspectAuditBytes(b []byte) auditInspection {
+func inspectAuditBytes(b []byte) auditInspection { return inspectAuditResources(b, nil) }
+func inspectAuditResources(b []byte, resources *[]auditResource) auditInspection {
 	s := auditInspector{auditInspection: auditInspection{Policy: auditPolicy, SHA256: auditHash(b), Size: len(b), Files: []auditFile{}, Issues: []auditIssue{}}, textHashes: map[string]string{}}
+	s.resources = resources
 	if len(b) > auditMaxPackage {
 		s.issue("package", "limit", "Package exceeds 64 MiB")
 	} else {
@@ -111,6 +125,17 @@ func (s *auditInspector) visit(p string, b []byte, depth int) {
 		return
 	}
 	ext := strings.ToLower(path.Ext(p))
+	if ext == ".scn" && s.resources != nil {
+		total := len(b)
+		for _, r := range *s.resources {
+			total += len(r.Data)
+		}
+		if len(b) <= 2<<20 && total <= 8<<20 && len(*s.resources) < 128 {
+			*s.resources = append(*s.resources, auditResource{p, f.SHA256, b})
+		} else {
+			s.issue(p, "limit", "Scene recovery input limit exceeded")
+		}
+	}
 	if ext == ".gde" || bytes.HasPrefix(b, []byte("GDEC")) {
 		s.issue(p, "encrypted", "Encrypted script; review blocked")
 	} else if bytes.HasPrefix(b, []byte("GDSC")) || ext == ".gdc" {
@@ -356,6 +381,17 @@ func validateAuditInspection(in auditInspection) error {
 		} else if f.SameAs != "" {
 			return errors.New("unexpected text alias")
 		}
+	}
+	seenRecovery := map[string]bool{}
+	for _, r := range in.Recovery {
+		source, evidence := files[r.SourcePath], files[r.EvidencePath]
+		if seenRecovery[r.SourcePath] || source.SHA256 != r.SourceSHA256 || source.Path == "" || evidence.Kind != "text" || evidence.SHA256 != r.EvidenceSHA256 || r.Policy != auditRecoveryPolicy || r.EvidencePath != r.SourcePath+"::"+auditRecoveryPolicy || len(r.RecoveredSHA256) != 64 || r.OmittedBuffers < 0 {
+			return errors.New("invalid recovery provenance")
+		}
+		if _, err := hex.DecodeString(r.RecoveredSHA256); err != nil {
+			return err
+		}
+		seenRecovery[r.SourcePath] = true
 	}
 	if total > auditMaxText {
 		return errors.New("inspection text exceeds limit")

@@ -91,6 +91,7 @@ type auditReport struct {
 	RevalidatedAt        int64             `json:"revalidated_at,omitempty"`
 	InputSHA256          string            `json:"input_sha256,omitempty"`
 	Usage                *modelUsage       `json:"usage,omitempty"`
+	InspectionSHA256     string            `json:"inspection_sha256,omitempty"`
 	BaselineModel        string            `json:"baseline_model,omitempty"`
 	BaselineReportSHA256 string            `json:"baseline_report_sha256,omitempty"`
 }
@@ -244,6 +245,12 @@ func revalidateAudit(in auditInspection, saved auditReport, result *auditModelRe
 	if in.SHA256 != saved.SHA256 || in.Policy != saved.Policy || saved.ContextSHA256 != auditContextHash(saved.Context) {
 		return fail(errors.New("saved audit artifact, policy or context identity mismatch"))
 	}
+	if saved.InspectionSHA256 != "" {
+		b, _ := json.Marshal(in)
+		if saved.InspectionSHA256 != auditHash(b) {
+			return fail(errors.New("saved audit inspection evidence changed"))
+		}
+	}
 	r.Issues = in.Issues
 	for _, issue := range in.Issues {
 		if issue.Code == "encrypted" {
@@ -308,6 +315,8 @@ func reviewAudit(ctx context.Context, client *modelClient, cache string, in audi
 		return r, err
 	}
 	r.InputSHA256 = inputHash
+	inspectionBytes, _ := json.Marshal(in)
+	r.InspectionSHA256 = auditHash(inspectionBytes)
 	if err := validateAuditInspection(in); err != nil {
 		return r, err
 	}
@@ -327,6 +336,9 @@ func reviewAudit(ctx context.Context, client *modelClient, cache string, in audi
 		}
 		if client != nil && client.auditPrompt != "" && saved.InputSHA256 != r.InputSHA256 {
 			return r, errors.New("comparison inputs changed; refusing to reuse or repeat the paid review")
+		}
+		if (len(in.Recovery) != 0 || saved.InspectionSHA256 != "") && saved.InspectionSHA256 != r.InspectionSHA256 {
+			return r, errors.New("inspection evidence changed; preserve prior paid review and request an explicit new review")
 		}
 		saved.Cached = true
 		saved.MetadataCurrent = saved.ContextSHA256 == r.ContextSHA256

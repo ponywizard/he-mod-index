@@ -59,3 +59,10 @@
   model/reasoning setting, using the frozen original prompt and listing/history context.
   Keep their reports/attempt markers separate from the baseline, but use the same
   usage ledger and cumulative cap. A comparison never updates live listing copy.
+- Modal recovery is CLI-only preprocessing. Only bounded scene bytes from the
+  isolated inspector enter a network-blocked VM; credentials and the site database
+  stay outside. Preserve original/recovered/projected hashes, retain opaque-content
+  issues, and reject stale paid-review evidence. Cache conversions and durable
+  attempt markers per artifact/tool version. Use one persistent infrastructure
+  ledger with a $15 UTC-calendar-month ceiling, separate from the shared $20
+  OpenAI cap; reserve before requests and never auto-refund uncertain attempts.

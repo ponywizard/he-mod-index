@@ -529,6 +529,65 @@ workspaces, so the runner also uses tagged aggregate sandbox costs. Empty report
 are never interpreted as zero cost. Reported usage is before credit adjustments;
 the $20 ingestion/audit cap controls OpenAI, not Modal infrastructure billing.
 
+## Integrated Modal recovery
+
+`audit recover` performs the normal networkless inspection, extracts bounded
+`.scn` members (including ZIP/nested PCK members), and sends only those scene
+bytes to a Modal VM for GDRE data-only conversion. It produces an inspection
+that the existing `audit review` command accepts. It never starts a model review
+or changes listings/badges by itself.
+
+Use a static CLI build, bubblewrap, Python with `modal==1.6.4`, and the same
+checksum-pinned GDRE ZIP as the experiments above. The controller accepts Modal
+token environment variables or the operator's `MODAL_KEY` entry in `.env`.
+
+```sh
+./he-mod-index audit recover \
+  --file /path/to/mod.pck --out /path/to/mod.recovered.json \
+  --python data/modal-scene-pilot/venv/bin/python \
+  --gdre-zip data/scene-vm-pilot/gdre.zip
+
+# Read current infrastructure reservations, without contacting Modal:
+python3 scripts/modal-recovery.py --status --cache data/audits/modal-recovery
+```
+
+The default cache is `DATA_DIR/audits/modal-recovery`. Keep that directory durable
+and shared between all callers; changing/deleting it would lose deduplication and
+budget history. A cache-wide lock allows only one recovery job at a time. Results
+are keyed by original artifact SHA-256 and converter/worker version. Cached
+results require neither credentials nor a provider request. Incomplete attempts
+and image-build attempts remain recorded and require operator investigation before
+an explicit retry; polling must never delete these markers.
+
+The operator-approved Modal ceiling is **$15 per UTC calendar month**, separate
+from the **$20 cumulative OpenAI ceiling**. Before paid operations, the durable
+infrastructure ledger conservatively reserves $0.10 per converter-image build and
+$0.01 per sandbox. Reservations remain charged against this application limit;
+delayed provider metering never causes automatic refunds. These are application
+reservations, not a change to Modal's billing settings or a prepaid provider balance.
+The pinned image is reused after its first build. The VM has a 120-second lifetime,
+one physical CPU core and 2 GiB hard limits, blocked outbound networking, and no
+injected credentials or site database. GDRE runs as an unprivileged user with
+read-only inputs. No arbitrary package paths become host output paths or commands.
+
+Encrypted, malformed, unsafe, and over-limit packages skip Modal. Unsuccessful
+recovery retains a conservative incomplete inspection. Every recovered scene is
+checked against the supplied source path/hash and recorded with hashes of the
+original bytes, complete recovered text, and model-facing projection. Large
+base64 byte buffers are replaced in that projection with size/hash markers and
+explicit incomplete-coverage issues; the complete text remains in the cache.
+Original opaque-content issues, unresolved dependencies and compiled textures
+remain incomplete. Conversion does not grant source or human approval.
+
+New paid reports bind to the complete inspection fingerprint. If evidence changes,
+the CLI refuses to silently reuse or repeat the old paid report; preserve it and
+plan an explicitly authorized new review. The original model comparisons continue
+to use their frozen inputs. No new model calls are part of recovery validation.
+
+Validation: the integrated Tea run recovered all nine scenes, a credential-free
+repeat reused identical evidence with no new reservation, and the projected
+inventory contained 59,189 text bytes (within the existing 120,000-byte limit).
+
 ## Source-audit pilot
 
 This is a private CLI dry run, using `gpt-6.2-astra` with high reasoning through

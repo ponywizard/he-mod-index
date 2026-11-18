@@ -159,7 +159,7 @@ func fetchAuditPackage(ctx context.Context, raw string) ([]byte, error) {
 // This entry point deliberately precedes loadConfig/openDB in main. The worker
 // sees only its own static executable and one read-only file in a new namespace.
 func runAuditWorker(args []string) error {
-	if len(args) != 1 || args[0] != "/package" {
+	if (len(args) != 1 && len(args) != 2) || args[0] != "/package" || len(args) == 2 && args[1] != "resources" {
 		return errors.New("internal inspector expects /package")
 	}
 	for _, limit := range []struct {
@@ -176,6 +176,11 @@ func runAuditWorker(args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(args) == 2 {
+		var resources []auditResource
+		in := inspectAuditResources(b, &resources)
+		return json.NewEncoder(os.Stdout).Encode(auditResourceInspection{in, resources})
+	}
 	return json.NewEncoder(os.Stdout).Encode(inspectAuditBytes(b))
 }
 
@@ -191,7 +196,7 @@ func (b *auditBoundedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-func sandboxAuditInspect(ctx context.Context, file string) (auditInspection, error) {
+func sandboxAuditInspect(ctx context.Context, file string, resources ...*[]auditResource) (auditInspection, error) {
 	var in auditInspection
 	// Copy a stable snapshot: neither a replaced download nor a concurrent write
 	// may change the bytes between the broker's hash and the inspector's read.
@@ -219,11 +224,22 @@ func sandboxAuditInspect(ctx context.Context, file string) (auditInspection, err
 		"--tmpfs", "/tmp", "--chdir", "/", "--setenv", "GOMEMLIMIT", "256MiB", "/inspector", "audit-worker", "/package")
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	stdout, stderr := &auditBoundedBuffer{limit: 2 << 20}, &auditBoundedBuffer{limit: 8192}
+	if len(resources) != 0 {
+		cmd.Args = append(cmd.Args, "resources")
+		stdout.limit = 16 << 20
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err = cmd.Run(); err != nil {
 		return in, fmt.Errorf("isolated inspector failed (no unsandboxed fallback): %w: %s", err, stderr.String())
 	}
-	if err = json.Unmarshal(stdout.Bytes(), &in); err != nil {
+	if len(resources) != 0 {
+		var bundle auditResourceInspection
+		err = json.Unmarshal(stdout.Bytes(), &bundle)
+		in, *resources[0] = bundle.Inspection, bundle.Resources
+	} else {
+		err = json.Unmarshal(stdout.Bytes(), &in)
+	}
+	if err != nil {
 		return in, err
 	}
 	if in.SHA256 != auditHash(b) || in.Size != len(b) {
@@ -256,8 +272,11 @@ func openAuditLedger(dir string) (*sql.DB, error) {
 }
 
 func runAudit(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "recover" {
+		return runAuditRecovery(ctx, args[1:], out)
+	}
 	if len(args) == 0 {
-		return errors.New("usage: audit fetch|inspect|review|compare|revalidate|status [flags]; see README")
+		return errors.New("usage: audit fetch|inspect|recover|review|compare|revalidate|status [flags]; see README")
 	}
 	fs := flag.NewFlagSet("audit "+args[0], flag.ContinueOnError)
 	fs.SetOutput(out)
