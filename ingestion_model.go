@@ -39,6 +39,10 @@ type modelDataError struct{ message string }
 
 func (e *modelDataError) Error() string { return e.message }
 
+type modelInputLimitError struct{}
+
+func (*modelInputLimitError) Error() string { return "model input exceeds 180 KB" }
+
 type modelPrice struct{ input, output float64 }
 
 var modelPrices = map[string]modelPrice{
@@ -117,7 +121,7 @@ func (c *modelClient) call(ctx context.Context, stage, instructions string, inpu
 		return err
 	}
 	if len(b) > 180000 {
-		return errors.New("model input exceeds 180 KB")
+		return &modelInputLimitError{}
 	}
 	price := modelPrices[c.model]
 	// One token per UTF-8 byte plus protocol headroom is a deliberately generous

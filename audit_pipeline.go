@@ -275,6 +275,43 @@ func auditPipelineLock(dir string) (func(), error) {
 	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
+// Earlier versions marked local input-size rejections as generic failures.
+// Recheck only proven uncharged reports, whose cached outcome now publishes as
+// incomplete. Never clear an attempt or retry a paid call.
+func (a *app) queueAuditPreflightReports(ctx context.Context, cache string) error {
+	rows, err := a.db.QueryContext(ctx, auditJobSelect+`WHERE state='failed' AND sha256<>'' AND error='Review could not be validated or completed. Paid attempts are retained; no automatic retry is made for the same bytes.'`)
+	if err != nil {
+		return err
+	}
+	var jobs []auditJob
+	for rows.Next() {
+		j, err := scanAuditJob(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		jobs = append(jobs, j)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		if len(j.SHA256) != 64 || strings.Trim(j.SHA256, "0123456789abcdef") != "" {
+			continue
+		}
+		var r auditReport
+		if auditReadJSON(filepath.Join(cache, j.SHA256, "report.json"), &r) != nil || r.SHA256 != j.SHA256 || !auditLegacyInputRejection(r) {
+			continue
+		}
+		if _, err := a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='pending',next_check_at=0 WHERE id=? AND state='failed' AND sha256=?`, j.ID, j.SHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Bring prior real-package Sol xhigh evidence forward without paying again.
 // Synthetic regressions are intentionally not eligible for public publication.
 func adoptAuditPilot(dir, cache, hash string) error {
@@ -374,6 +411,9 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	client.client.Timeout = 8 * time.Minute
 	client.client.Transport.(*http.Transport).ResponseHeaderTimeout = 8 * time.Minute
 	cache := filepath.Join(dir, "audits", "pipeline-sol-xhigh-v1")
+	if err = a.queueAuditPreflightReports(ctx, cache); err != nil {
+		return err
+	}
 	deps := auditPipelineDeps{Fetch: fetchAuditPackage}
 	deps.Inspect = func(ctx context.Context, file string) (auditInspection, error) {
 		// Once paid, freeze the inspection/recovery evidence as well as the bytes.

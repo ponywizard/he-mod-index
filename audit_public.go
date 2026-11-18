@@ -65,6 +65,12 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	}
 	if r.State == "red_flag" {
 		p.Summary = "Encrypted content blocks source review."
+	} else if auditPreflightIncomplete(r) {
+		if r.ReviewSkipped == "inspection_limit" {
+			p.Summary = "Package exceeds inspection limits; some content was not inspected. No model review was performed."
+		} else {
+			p.Summary = "Review input exceeds the request-size limit. No model review was performed."
+		}
 	} else if r.Result == nil {
 		p.Summary = "No readable source files were available; no model review was performed."
 	}

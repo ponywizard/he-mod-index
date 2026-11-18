@@ -732,6 +732,12 @@ An interrupted/failed paid attempt is not automatically repeated for identical
 bytes. Failed jobs retry the download check after 24 hours, reusing the durable
 attempt/report. Existing real-package Sol xhigh pilot reports are revalidated and
 adopted without another model call; synthetic regressions are never published.
+Inspection-limit omissions and oversized requests produce explicit incomplete
+reports without model calls or metadata changes. The 120,000-byte source limit
+and 180 KB request limit remain enforced. Larger packages need a separate review
+strategy; auditing only their first source files cannot establish full coverage.
+Legacy request-size rejections with no usage reservation are surfaced from cache
+without retrying the model; original reports and attempt markers are retained.
 
 The index shows a linked ✅/⚠️/❓/🚩 icon in the post header. Detail pages keep
 **Agent Security Review** collapsed beside Post history, above the image gallery.
