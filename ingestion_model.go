@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +27,7 @@ type modelClient struct {
 	auditPrompt  string // Frozen instructions for an explicitly requested comparison.
 	auditLineIDs bool   // Production contract; frozen comparisons keep their original inputs.
 	lastUsage    *modelUsage
+	allowanceID  int64 // Optional pre-reserved multi-pass balance in the same ledger.
 }
 
 type modelUsage struct {
@@ -99,11 +99,10 @@ func schemaObject(properties map[string]any) map[string]any {
 }
 func schemaString() map[string]any         { return map[string]any{"type": "string"} }
 func schemaArray(items any) map[string]any { return map[string]any{"type": "array", "items": items} }
-func (c *modelClient) call(ctx context.Context, stage, instructions string, input any, schema any, out any) error {
-	c.lastUsage = nil
+func (c *modelClient) request(stage, instructions string, input any, schema any) ([]byte, int64, error) {
 	payload, err := json.Marshal(input)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	maxOutput, reasoning := c.maxOutput, c.reasoning
 	if maxOutput == 0 {
@@ -120,24 +119,28 @@ func (c *modelClient) call(ctx context.Context, stage, instructions string, inpu
 	}
 	b, err := json.Marshal(reqBody)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	if len(b) > 180000 {
-		return &modelInputLimitError{}
+		return nil, 0, &modelInputLimitError{}
 	}
 	price := modelPrices[c.model]
 	// One token per UTF-8 byte plus protocol headroom is a deliberately generous
 	// reservation. Charge uncertain/failed requests at this bound, never as free.
 	reserve := int64(math.Ceil(float64(len(b)+4096)*price.input + float64(maxOutput)*price.output))
+	return b, reserve, nil
+}
+
+func (c *modelClient) call(ctx context.Context, stage, instructions string, input any, schema any, out any) error {
+	c.lastUsage = nil
+	b, reserve, err := c.request(stage, instructions, input, schema)
+	if err != nil {
+		return err
+	}
+	price := modelPrices[c.model]
 	// One write statement serializes the budget check and reservation across
 	// processes. Do not hold the ingestion workflow lock over audit networking.
-	var id int64
-	err = c.app.db.QueryRowContext(ctx, `INSERT INTO ingest_usage(model,stage,reserved_micros,created_at)
- SELECT ?,?,?,? WHERE ?+(SELECT COALESCE(SUM(COALESCE(actual_micros,reserved_micros)),0) FROM ingest_usage)<=? RETURNING id`,
-		c.model, stage, reserve, time.Now().Unix(), reserve, c.budget).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("ingestion API budget exhausted: request reservation exceeds $%.2f shared cap", float64(c.budget)/1e6)
-	}
+	id, err := c.reserveUsage(ctx, stage, reserve)
 	if err != nil {
 		return err
 	}

@@ -61,7 +61,11 @@ func auditProjectResource(text string) (string, int) {
 }
 
 func mergeAuditRecovery(in auditInspection, result auditRecoveryResult, resources []auditResource) (auditInspection, error) {
-	if err := validateAuditInspection(in); err != nil {
+	return mergeAuditRecoveryBounded(in, result, resources, auditPolicy, auditMaxText)
+}
+
+func mergeAuditRecoveryBounded(in auditInspection, result auditRecoveryResult, resources []auditResource, policy string, textLimit int) (auditInspection, error) {
+	if err := validateAuditInspectionBounded(in, policy, textLimit); err != nil {
 		return in, err
 	}
 	if result.Policy != auditRecoveryPolicy || result.SHA256 != in.SHA256 || len(result.Files) != len(resources) || len(in.Recovery) != 0 {
@@ -90,7 +94,7 @@ func mergeAuditRecovery(in auditInspection, result auditRecoveryResult, resource
 		}
 		text, omitted := auditProjectResource(recovered.Text)
 		evidence := recovered.Path + "::" + auditRecoveryPolicy
-		if total+len(text) > auditMaxText {
+		if total+len(text) > textLimit {
 			in.Issues = append(in.Issues, auditIssue{recovered.Path, "limit", "Recovered text exceeds model context limit; full evidence retained in recovery cache"})
 			continue
 		}
@@ -107,7 +111,7 @@ func mergeAuditRecovery(in auditInspection, result auditRecoveryResult, resource
 	if len(expected) != 0 {
 		return in, errors.New("recovery omitted resources")
 	}
-	return in, validateAuditInspection(in)
+	return in, validateAuditInspectionBounded(in, policy, textLimit)
 }
 
 func runAuditRecovery(ctx context.Context, args []string, out io.Writer) error {

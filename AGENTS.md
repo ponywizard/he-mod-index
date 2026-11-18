@@ -68,6 +68,12 @@
   Keep golden expectations outside model inputs and distinguish mock test results
   from paid model evaluations. Preserve failed reports and durable attempts across
   reruns. Regression calls share the same ingestion ledger and cumulative $20 cap.
+- `audit multipass` is a dry-run pilot. Freeze source, listing context, chunk
+  identities and request contracts; preserve durable per-pass attempts and failed
+  output. Reserve the whole plan in the shared usage ledger before model calls,
+  transfer each dispatched reservation atomically, and never refund uncertain
+  calls. Resume only unattempted passes. Summary-based cross-file review does not
+  establish complete coverage or authorize green badges or editorial changes.
 - Modal recovery is worker/CLI preprocessing. Only bounded scene bytes from the
   isolated inspector enter a network-blocked VM; credentials and the site database
   stay outside. Preserve original/recovered/projected hashes, retain opaque-content

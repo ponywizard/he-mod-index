@@ -49,6 +49,7 @@ type auditInspection struct {
 type auditInspector struct {
 	auditInspection
 	expanded, textBytes int
+	textLimit           int
 	textHashes          map[string]string
 	resources           *[]auditResource
 	sizing              *auditSizePlan
@@ -73,7 +74,11 @@ func (s *auditInspector) issue(p, code, detail string) {
 
 func inspectAuditBytes(b []byte) auditInspection { return inspectAuditResources(b, nil) }
 func inspectAuditResources(b []byte, resources *[]auditResource) auditInspection {
-	s := auditInspector{auditInspection: auditInspection{Policy: auditPolicy, SHA256: auditHash(b), Size: len(b), Files: []auditFile{}, Issues: []auditIssue{}}, textHashes: map[string]string{}}
+	return inspectAuditBounded(b, resources, auditPolicy, auditMaxText)
+}
+
+func inspectAuditBounded(b []byte, resources *[]auditResource, policy string, textLimit int) auditInspection {
+	s := auditInspector{textLimit: textLimit, auditInspection: auditInspection{Policy: policy, SHA256: auditHash(b), Size: len(b), Files: []auditFile{}, Issues: []auditIssue{}}, textHashes: map[string]string{}}
 	s.resources = resources
 	if len(b) > auditMaxPackage {
 		s.issue("package", "limit", "Package exceeds 64 MiB")
@@ -156,7 +161,7 @@ func (s *auditInspector) visit(p string, b []byte, depth int) {
 			s.sizing.addText(f, b)
 		} else if prior := s.textHashes[f.SHA256]; prior != "" {
 			f.Kind, f.SameAs = "text_alias", prior
-		} else if len(b) > auditMaxText || s.textBytes+len(b) > auditMaxText {
+		} else if len(b) > s.textLimit || s.textBytes+len(b) > s.textLimit {
 			s.issue(p, "limit", "Text exceeds review context limit; not silently truncated")
 		} else {
 			f.Kind, f.Text = "text", string(b)
@@ -345,7 +350,11 @@ func (s *auditInspector) pck(p string, b []byte, depth int) {
 }
 
 func validateAuditInspection(in auditInspection) error {
-	if in.Policy != auditPolicy || len(in.SHA256) != 64 || in.Size < 0 || in.Size > auditMaxPackage || len(in.Files) > auditMaxFiles || len(in.Issues) > auditMaxFiles {
+	return validateAuditInspectionBounded(in, auditPolicy, auditMaxText)
+}
+
+func validateAuditInspectionBounded(in auditInspection, policy string, textLimit int) error {
+	if in.Policy != policy || len(in.SHA256) != 64 || in.Size < 0 || in.Size > auditMaxPackage || len(in.Files) > auditMaxFiles || len(in.Issues) > auditMaxFiles {
 		return errors.New("invalid inspection header")
 	}
 	if _, err := hex.DecodeString(in.SHA256); err != nil {
@@ -399,7 +408,7 @@ func validateAuditInspection(in auditInspection) error {
 		}
 		seenRecovery[r.SourcePath] = true
 	}
-	if total > auditMaxText {
+	if total > textLimit {
 		return errors.New("inspection text exceeds limit")
 	}
 	return nil

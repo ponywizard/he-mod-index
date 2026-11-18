@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Checksummed Mirror Pool multi-pass pilot. Site stays online; no deployment.
+
+The existing service account runs the CLI against its shared usage ledger.
+No listing or public report is changed. Existing attempt files are never removed.
+"""
+import argparse
+import decimal
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import stat
+import subprocess
+import tempfile
+
+
+def read_regular(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise RuntimeError("Expected bounded regular file: " + path.name)
+        data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise RuntimeError("File grew beyond limit")
+        return data
+
+
+def save(path, data, uid, gid, mode):
+    fd, name = tempfile.mkstemp(prefix=".multi-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fchown(stream.fileno(), uid, gid)
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def values(raw):
+    result = {}
+    for line in raw.decode().splitlines():
+        key, sep, value = line.strip().removeprefix("export ").partition("=")
+        if sep:
+            result[key.strip()] = value.strip().strip("\"'")
+    return result
+
+
+def verified_bundle(bundle):
+    manifest = json.loads(read_regular(bundle / "manifest.json", 65536))
+    if set(manifest["files"]) != {"he-mod-index", "mirror.zip"}:
+        raise RuntimeError("Unexpected bundle files")
+    blobs = {}
+    for name, digest in manifest["files"].items():
+        data = read_regular(bundle / name, 128 << 20 if name == "he-mod-index" else 64 << 20)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise RuntimeError("Checksum mismatch: " + name)
+        blobs[name] = data
+    if manifest["artifact_sha256"] != hashlib.sha256(blobs["mirror.zip"]).hexdigest():
+        raise RuntimeError("Artifact identity mismatch")
+    if manifest["mod_id"] != 19 or manifest["url"] != "https://u.pone.rs/mgssnjgv.zip":
+        raise RuntimeError("Unexpected pilot listing")
+    return manifest, blobs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-only", action="store_true")
+    args = parser.parse_args()
+    bundle = Path(__file__).resolve().parent
+    manifest, blobs = verified_bundle(bundle)
+    if args.check_only:
+        print(json.dumps({"bundle_verified": True, "model_calls": 0}))
+        return
+    if os.geteuid() != 0:
+        raise RuntimeError("Sudo is required for the private service ledger and credentials")
+    service, operator = pwd.getpwnam("he-mod-index"), pwd.getpwnam("nak")
+    config_path = Path("/etc/he-mod-index.env")
+    config_bytes = read_regular(config_path, 1 << 20)
+    config = values(config_bytes)
+    if decimal.Decimal(config.get("INGEST_BUDGET_USD", "0")) != 20:
+        raise RuntimeError("Expected the existing $20 cumulative cap")
+    work = Path("/srv/he-mod-index/audit-pilot/multipass-mirror-v1")
+    work.mkdir(mode=0o750, parents=True, exist_ok=True)
+    os.chown(work, 0, service.pw_gid)
+    os.chmod(work, 0o750)
+    for name, data in blobs.items():
+        save(work / name, data, 0, service.pw_gid, 0o550 if name == "he-mod-index" else 0o440)
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/srv/he-mod-index/data/audit-home", "DATA_DIR": "/srv/he-mod-index/data"}
+    for key in ("OPENAI_KEY", "OPENAI_API_KEY"):
+        if config.get(key):
+            env[key] = config[key]
+    if not any(key in env for key in ("OPENAI_KEY", "OPENAI_API_KEY")):
+        raise RuntimeError("Service API key missing")
+
+    def command(arguments, timeout=5400):
+        return subprocess.run([str(work / "he-mod-index"), "audit", *arguments], cwd=work,
+                              env=env, user=service.pw_uid, group=service.pw_gid,
+                              extra_groups=[], text=True, capture_output=True, timeout=timeout)
+
+    def status():
+        result = command(["status"], 60)
+        if result.returncode:
+            raise RuntimeError("Cannot read shared ledger")
+        return json.loads(result.stdout)["spent_or_reserved_micros"]
+
+    before = status()
+    arguments = ["multipass", "--file", str(work / "mirror.zip"), "--mod", "19",
+                 "--url", manifest["url"], "--budget", "20", "--allowance", "4", "--recover-scenes",
+                 "--python", "/srv/he-mod-index/audit-tools/venv/bin/python",
+                 "--bridge", "/srv/he-mod-index/audit-tools/modal-recovery.py",
+                 "--gdre-zip", "/srv/he-mod-index/audit-tools/gdre.zip",
+                 "--modal-env-file", "/etc/he-mod-index-modal.env"]
+    print("Mirror Pool multi-pass dry run; site remains online. Up to $4 reserved within the shared $20 cap; Modal retains its $15 monthly cap.", flush=True)
+    prepare = command([*arguments, "--prepare-only"])
+    if prepare.returncode:
+        raise RuntimeError(prepare.stderr.strip() or "Preparation failed")
+    print(prepare.stdout.strip(), flush=True)
+    result = command(arguments)
+    if result.stderr:
+        print(result.stderr.strip(), flush=True)
+    report = json.loads(result.stdout) if result.stdout.strip() else {}
+    cache = Path(env["DATA_DIR"]) / "audits/multipass-sol-xhigh-v1" / manifest["artifact_sha256"]
+    export = bundle / "results"
+    export.mkdir(mode=0o700, exist_ok=True)
+    os.chown(export, operator.pw_uid, operator.pw_gid)
+    # Export reports with short finding/flow quotations; never export the source
+    # snapshot, credentials, account records, database or full model inputs.
+    for name in ["report.json", *[f"pass-{n:02d}.json" for n in range(1, 10)]]:
+        path = cache / name
+        if path.exists():
+            save(export / name, read_regular(path, 2 << 20), operator.pw_uid, operator.pw_gid, 0o600)
+    after = status()
+    summary = {"revision": manifest["revision"], "command_ok": result.returncode == 0,
+               "state": report.get("state"), "source_passes": report.get("source_passes"),
+               "completed_source_passes": report.get("completed_source_passes"),
+               "cross_file_completed": report.get("cross_file_completed"),
+               "findings": len(report.get("findings", [])),
+               "shared_spent_or_reserved_usd": after / 1_000_000,
+               "shared_change_since_start_usd": (after - before) / 1_000_000,
+               "configuration_preserved": read_regular(config_path, 1 << 20) == config_bytes,
+               "application_cap_usd": 20, "modal_monthly_cap_usd": 15,
+               "listings_changed_by_pilot": False, "public_badges_changed_by_pilot": False}
+    save(export / "run.json", json.dumps(summary, indent=2).encode(), operator.pw_uid, operator.pw_gid, 0o600)
+    print(json.dumps(summary, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        raise SystemExit("Multi-pass pilot stopped: " + str(error))

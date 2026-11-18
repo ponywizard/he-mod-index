@@ -162,7 +162,7 @@ func fetchAuditBytes(ctx context.Context, raw string, limit int64) ([]byte, erro
 // This entry point deliberately precedes loadConfig/openDB in main. The worker
 // sees only its own static executable and one read-only file in a new namespace.
 func runAuditWorker(args []string) error {
-	if (len(args) != 1 && len(args) != 2) || args[0] != "/package" || len(args) == 2 && args[1] != "resources" && args[1] != "size" {
+	if (len(args) != 1 && len(args) != 2) || args[0] != "/package" || len(args) == 2 && args[1] != "resources" && args[1] != "size" && args[1] != "multi-resources" {
 		return errors.New("internal inspector expects /package")
 	}
 	for _, limit := range []struct {
@@ -184,7 +184,12 @@ func runAuditWorker(args []string) error {
 	}
 	if len(args) == 2 {
 		var resources []auditResource
-		in := inspectAuditResources(b, &resources)
+		var in auditInspection
+		if args[1] == "multi-resources" {
+			in = inspectAuditBounded(b, &resources, auditMultiPolicy, auditMultiMaxText)
+		} else {
+			in = inspectAuditResources(b, &resources)
+		}
 		return json.NewEncoder(os.Stdout).Encode(auditResourceInspection{in, resources})
 	}
 	return json.NewEncoder(os.Stdout).Encode(inspectAuditBytes(b))
@@ -231,6 +236,9 @@ func sandboxAuditOutput(ctx context.Context, file, mode string) ([]byte, string,
 	stdout, stderr := &auditBoundedBuffer{limit: 2 << 20}, &auditBoundedBuffer{limit: 8192}
 	if mode != "" {
 		cmd.Args = append(cmd.Args, mode)
+	}
+	if mode == "multi-resources" {
+		stdout.limit = 40 << 20
 	}
 	if mode == "resources" {
 		stdout.limit = 16 << 20
@@ -292,6 +300,9 @@ func openAuditLedger(dir string) (*sql.DB, error) {
 }
 
 func runAudit(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "multipass" {
+		return runAuditMulti(ctx, args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "database" {
 		return runAuditDatabase(ctx, args[1:], out)
 	}
@@ -305,7 +316,7 @@ func runAudit(ctx context.Context, args []string, out io.Writer) error {
 		return runAuditRecovery(ctx, args[1:], out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: audit process|database|fetch|inspect|size|recover|review|compare|regression|revalidate|status [flags]; see README")
+		return errors.New("usage: audit process|database|fetch|inspect|size|multipass|recover|review|compare|regression|revalidate|status [flags]; see README")
 	}
 	fs := flag.NewFlagSet("audit "+args[0], flag.ContinueOnError)
 	fs.SetOutput(out)

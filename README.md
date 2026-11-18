@@ -637,6 +637,53 @@ recovery, listing context, full request overhead and the final cross-file review
 those must be measured before a paid multi-pass pilot. A sizing output cannot be
 used as an inspection input or published as security coverage.
 
+The larger-package pilot is a separate, dry-run command:
+
+```sh
+DATA_DIR=/path/to/existing/data ./he-mod-index audit multipass \
+  --file /tmp/mod.zip --mod 123 --url https://public-host.example/mod.zip \
+  --prepare-only --allowance 4 --budget 20
+# Repeat without --prepare-only to run the frozen plan.
+```
+
+It collects at most 4 MiB of unique text in the isolated inspector, splits on
+original lines, and packs requests using their actual serialized size. Original
+file/chunk hashes and global line numbers remain authoritative. Oversized lines,
+structural limits and encrypted packages stop before model calls; encrypted
+content is reported as a red flag. Ordinary single-pass limits are unchanged.
+The pilot permits at most eight source passes plus a final cross-file pass, using
+Sol xhigh with a 24,000-token output ceiling. `--allowance` bounds the full plan's
+reservation, not a separate budget: all calls still use the existing cumulative
+$20 ingestion/audit ledger. The entire worst-case allowance is held before the
+first model call. Each dispatch atomically moves its share into a normal usage
+row. Terminal completion/failure releases only undispatched balance; uncertain
+dispatched calls retain their reservation.
+
+Plans, pass results and exclusive attempt markers live in
+`DATA_DIR/audits/multipass-sol-xhigh-v1/<artifact-sha256>/`. `--steps N` allows
+stopping after N new calls and resuming the remaining unattempted passes with the
+same command. Listing context and source remain frozen across invocations.
+Failed or uncertain passes are never automatically repeated. Existing paid
+production baselines are refused; this pilot targets previously size-blocked
+artifacts. Preserve the cache and ledger together. Do not delete an attempt or
+edit a plan to force a retry. A crashed attempt without its result needs operator
+investigation; its reservation remains held.
+
+Source passes produce validated findings and cited flow notes. The final pass
+examines those notes with exact source excerpts selected by the host. Earlier
+findings cannot be erased by the synthesis, and citations to unseen excerpts are
+rejected. This does **not** establish complete whole-program coverage: a clean
+pilot remains `incomplete`, while findings remain visible. Nothing is published,
+approved or edited. The terminal report includes findings, unresolved questions,
+cross-file summary, coverage limits and individual usage records.
+
+Optional `--recover-scenes` uses the existing Modal controller, conversion cache,
+durable attempts and $15 monthly ledger. Supply `--python`, `--bridge`,
+`--gdre-zip` and `--modal-env-file`, or the production `AUDIT_*` environment
+settings. This can use Modal credit even with `--prepare-only`; preparation makes
+no OpenAI calls. Only scene bytes enter the VM. Recovered text is bound to the
+original resource and tool policy; opaque-content issues are retained.
+
 Each exact download has a SHA-256 identity; identical script copies within a
 package share one text payload. Changing a URL or filename does not trigger a
 second paid review of the same bytes. Reports and durable attempt markers live
