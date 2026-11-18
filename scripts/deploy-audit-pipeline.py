@@ -68,6 +68,18 @@ def service_exists(name):
     return subprocess.run(["systemctl", "cat", name], capture_output=True).returncode == 0
 
 
+def wait_for_audit_worker():
+    deadline = time.monotonic() + 1800  # Worker itself has a 25-minute timeout.
+    announced = False
+    while run("systemctl", "show", "he-mod-index-audit.service", "--property=ActiveState", "--value").stdout.strip() not in ("inactive", "failed"):
+        if not announced:
+            print("Waiting for the current audit to finish before deployment; site remains online.", flush=True)
+            announced = True
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Audit worker did not finish; deployment stopped before site downtime")
+        time.sleep(10)
+
+
 @contextlib.contextmanager
 def service_lock(path, account):
     # Preserve the inode: replacing/unlinking a lock defeats existing holders.
@@ -196,9 +208,15 @@ def main():
     print("Backup:", backup, flush=True)
     stopped, modified, started = False, False, False
     try:
-        for service in ("he-mod-index-audit.timer", "he-mod-index-audit.service"):
-            if service_exists(service):
-                run("systemctl", "stop", service)
+        if service_exists("he-mod-index-audit.timer"):
+            run("systemctl", "stop", "he-mod-index-audit.timer")
+        if service_exists("he-mod-index-audit.service"):
+            try:
+                wait_for_audit_worker()
+            except Exception:
+                # The site is still running its original binary and schema.
+                run("systemctl", "start", "he-mod-index-audit.timer")
+                raise
         run("systemctl", "stop", "he-mod-index.service")
         stopped = True
         with service_lock(data / "ingest.lock", account), service_lock(data / "audit-pipeline.lock", account):

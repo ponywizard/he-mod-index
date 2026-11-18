@@ -93,6 +93,24 @@ class BubblewrapProfileTest(unittest.TestCase):
         self.assertEqual(self.restriction.read_text(), "1\n")
 
 
+class WorkerDrainTest(unittest.TestCase):
+    def test_waits_for_running_worker_without_interrupting_or_starting_work(self):
+        wait = runpy.run_path(str(Path(__file__).with_name("deploy-audit-pipeline.py")))["wait_for_audit_worker"]
+        command = mock.Mock(side_effect=[SimpleNamespace(stdout=s) for s in ("activating", "active", "inactive")])
+        with mock.patch.dict(wait.__globals__, {"run": command}), mock.patch("time.sleep") as sleep, contextlib.redirect_stdout(io.StringIO()):
+            wait()
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(command.call_count, 3)
+        command.assert_called_with("systemctl", "show", "he-mod-index-audit.service", "--property=ActiveState", "--value")
+
+    def test_timeout_stops_before_deployment(self):
+        wait = runpy.run_path(str(Path(__file__).with_name("deploy-audit-pipeline.py")))["wait_for_audit_worker"]
+        command = mock.Mock(return_value=SimpleNamespace(stdout="activating"))
+        with mock.patch.dict(wait.__globals__, {"run": command}), mock.patch("time.monotonic", side_effect=[0, 1801]), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "before site downtime"):
+                wait()
+
+
 class ServiceLockTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
