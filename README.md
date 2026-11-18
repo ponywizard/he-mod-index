@@ -444,6 +444,51 @@ contains the executable, `deploy.sh`, `he-mod-index.service`, README, and licens
 To build only one architecture, append it: `scripts/build-release.sh v0.1.0 amd64`.
 Upload those artifacts to a release; building them does not publish anything.
 
+## Scene recovery VM experiment
+
+`scripts/test-scene-vm.py` is an unpaid, local-only experiment for the pinned Tea
+with Anypony package. It does not call a model, read a database, or change audit
+reports or badges. It requires Linux x86_64, QEMU, cpio, host coreutils, a readable
+Linux kernel, and the official
+[GDRE v2.7.4 Linux ZIP](https://github.com/GDRETools/gdsdecomp/releases/tag/v2.7.4).
+Both the ZIP and Tea package SHA-256 are checked before use.
+
+```sh
+python3 scripts/test-scene-vm.py \
+  --kernel /boot/vmlinuz-YOUR-KERNEL \
+  --gdre-zip data/scene-vm-pilot/gdre.zip \
+  --package data/audit-pilot-20261118/tea.pck \
+  --output data/scene-vm-pilot/NEW-RUN
+```
+
+The script constructs a fresh RAM-only initramfs from explicitly selected host
+tools/libraries and the verified converter. QEMU runs as the invoking user with
+software emulation, one vCPU, 2 GiB RAM, a 512 MiB scratch mount, a five-minute
+deadline, and a 64 MiB host output limit. There are no guest network devices,
+shared host directories, host disks, credentials, or database. Package and
+converter mounts are read-only. GDRE extracts the package and batch-converts its
+nine scenes via `--bin-to-txt`; the game is never launched. This conversion uses
+GDRE's `FAKE_LOAD` resource path, not scene instantiation. This is an experimental
+boundary, not a guarantee against converter or hypervisor vulnerabilities.
+
+Recovered text leaves through the serial console as base64. The host writes it
+under numbered filenames rather than trusting guest paths, retains hashes and
+conversion status in `summary.json`, and never mounts a guest filesystem.
+`serial.log` and `recovered/` are untrusted evidence. Successful conversion alone
+does not establish absence of malware or resolve texture/native-code coverage.
+The current live inspector continues to classify opaque scenes as incomplete.
+Keep all generated files under ignored `data/`; only the runner is committed.
+
+The initial Tea test recovered all nine scenes in about 65 seconds under software
+emulation. GDRE returned text `PackedScene` resources (`.tres`), containing meshes,
+standard materials, and texture references; inspection found no script references
+or signal connections in that recovered output. The four compiled textures remain
+outside this test. This result is not a model audit or a full-package clearance.
+
+For deployment, use a separate worker with KVM access rather than competing with
+the small web server for RAM. Keep API calls and the existing cumulative $20
+ledger outside the guest. This experiment does not authorize paid audit retries.
+
 ## Source-audit pilot
 
 This is a private CLI dry run, using `gpt-6.2-astra` with high reasoning through
