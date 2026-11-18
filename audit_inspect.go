@@ -51,6 +51,7 @@ type auditInspector struct {
 	expanded, textBytes int
 	textHashes          map[string]string
 	resources           *[]auditResource
+	sizing              *auditSizePlan
 }
 
 type auditResource struct {
@@ -148,6 +149,11 @@ func (s *auditInspector) visit(p string, b []byte, depth int) {
 		// thousands of numbers to the model. Objects/strings are never omitted.
 		if ext == ".json" && len(b) > 4096 && auditNumericJSON(b) {
 			f.Kind = "numeric_data"
+		} else if s.sizing != nil {
+			// Sizing emits hashes and line ranges only. It does not retain source
+			// text or produce an inspection that a paid review can accept.
+			f.Kind = "text"
+			s.sizing.addText(f, b)
 		} else if prior := s.textHashes[f.SHA256]; prior != "" {
 			f.Kind, f.SameAs = "text_alias", prior
 		} else if len(b) > auditMaxText || s.textBytes+len(b) > auditMaxText {

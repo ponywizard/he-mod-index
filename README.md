@@ -618,6 +618,25 @@ fallback. PCK v2–v4 and nested ZIPs are read as bytes with checksums, path che
 bounded expansion, file counts, context size, memory and time. Package code never
 runs. Paths in inventories escape `%` and `!` to distinguish nested containers.
 
+Before planning a larger-package review, run a no-cost sizing pass:
+
+```sh
+./he-mod-index audit size --file /tmp/mod.pck --out /tmp/mod.size.json
+```
+
+This uses the same isolated parser and package/expansion limits. Its output
+contains unique source byte counts, hashes, original line ranges, and an estimate
+of source passes with 90 KB of encoded source per pass. It emits no source text,
+opens no database, and makes no OpenAI or Modal calls. Duplicate text is counted
+once; encrypted and opaque components remain visible as blockers. Oversized
+individual lines and plan limits are reported explicitly. The ordinary 120 KB
+inspection limit is unchanged.
+
+Sizing is not a review or a spending reservation. The estimate excludes scene
+recovery, listing context, full request overhead and the final cross-file review;
+those must be measured before a paid multi-pass pilot. A sizing output cannot be
+used as an inspection input or published as security coverage.
+
 Each exact download has a SHA-256 identity; identical script copies within a
 package share one text payload. Changing a URL or filename does not trigger a
 second paid review of the same bytes. Reports and durable attempt markers live
