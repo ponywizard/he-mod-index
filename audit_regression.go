@@ -59,7 +59,7 @@ func auditRegressionCases() []auditRegressionCase {
 func auditRegressionContext() auditContext {
 	return auditContext{Listing: modInput{
 		Name: "Ribbon Dances", ShortDescription: "Dance options and optional local integrations.",
-		Description: "Game mod with dance options, local settings and optional integrations. The operator corrected the title to Ribbon Dances; preserve that name unless the package clearly contradicts it.",
+		Description: "Game mod with dance options, local settings and optional integrations.",
 	}}
 }
 
@@ -329,7 +329,10 @@ func runAuditRegression(ctx context.Context, args []string, out io.Writer) error
 	client.reasoning, client.maxOutput, client.auditPrompt = "xhigh", 24000, auditInstructions
 	client.client.Timeout = 8 * time.Minute
 	client.client.Transport.(*http.Transport).ResponseHeaderTimeout = 8 * time.Minute
-	cache := filepath.Join(dir, "audits", "regression", "sol-xhigh-v1")
+	// v2 removes an accidental reviewer directive from the fixture listing.
+	// Its corrected context requires a separately invoked baseline; never overwrite
+	// the v1 reports/attempts or reuse them as if they used the new context.
+	cache := filepath.Join(dir, "audits", "regression", "sol-xhigh-v2")
 	return executeAuditRegression(ctx, client, cache, inputs, *output, out)
 }
 

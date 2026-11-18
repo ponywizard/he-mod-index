@@ -259,8 +259,12 @@ def run_regression(bundle, manifest, blobs, check_only):
     base = Path("/srv/he-mod-index/audit-pilot")
     base.mkdir(mode=0o750, exist_ok=True)
     os.chown(base, 0, service.pw_gid)
-    # Stable across reruns and expectation-only changes: never reset the allowance.
-    work = base / "regression-sol-xhigh-v1"
+    # Preserve v1 reports/inputs. The corrected context gets separate results,
+    # but retains the ORIGINAL allowance: changing fixtures never resets spend.
+    budget_home = base / "regression-sol-xhigh-v1"
+    budget_home.mkdir(mode=0o750, exist_ok=True)
+    os.chown(budget_home, 0, service.pw_gid)
+    work = base / "regression-sol-xhigh-v2"
     work.mkdir(mode=0o750, exist_ok=True)
     os.chown(work, 0, service.pw_gid)
     outputs = work / "results"
@@ -279,7 +283,7 @@ def run_regression(bundle, manifest, blobs, check_only):
     if before_result.returncode:
         raise RuntimeError(before_result.stderr)
     before = json.loads(before_result.stdout)["spent_or_reserved_micros"]
-    budget_path = work / "budget.json"
+    budget_path = budget_home / "budget.json"
     if budget_path.exists():
         budget = json.loads(read_regular(budget_path, 4096))
     else:

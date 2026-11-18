@@ -733,11 +733,19 @@ approvals, and public badges are untouched. A nonzero exit records test failures
 including validation/API errors. Inspect per-case reports and `summary.json`;
 `complete` must be true before interpreting the run as a finished collection.
 
-The stable cache at `audits/regression/sol-xhigh-v1` retains paid attempts across
+The stable cache at `audits/regression/sol-xhigh-v2` retains paid attempts across
 reruns, even failures. Changed prompt/context/evidence refuses silent reuse or
 retry. Expectation-only changes can rescore cached reports without new calls.
 An explicitly requested new model/prompt experiment needs a distinct reviewed
 cache namespace; don't remove attempts to force retries.
+
+The v1 fixture description accidentally contained a reviewer-directed title
+instruction, contaminating its benign controls. V2 removes that sentence without
+changing golden outcomes or the review prompt. A v1 bundle cannot be used as a v2
+baseline. Original reports and attempts remain in `sol-xhigh-v1`; corrected runs
+use separate inputs/results and the **same original $2 allowance**, not a fresh
+allowance. Offline revalidation of original reports does not establish a passing
+result for the corrected controls.
 
 `scripts/run-audit-pilot.py` also accepts prepared regression bundles. It keeps a
 persistent $2 additional allowance **inside** the $20 cumulative cap, uses the
