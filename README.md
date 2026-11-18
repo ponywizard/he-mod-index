@@ -489,6 +489,46 @@ For deployment, use a separate worker with KVM access rather than competing with
 the small web server for RAM. Keep API calls and the existing cumulative $20
 ledger outside the guest. This experiment does not authorize paid audit retries.
 
+## Modal scene recovery experiment
+
+`scripts/test-scene-modal.py` runs the same pinned Tea artifact and GDRE v2.7.4
+converter in one Modal VM Sandbox. Install `modal==1.6.4` in an ignored local
+virtualenv first. Supply `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` in the controller
+environment, or retain the operator's pasted token command in `.env` as
+`MODAL_KEY`. The script extracts the ID/secret without executing that command;
+credentials are never copied into the image or sandbox.
+
+```sh
+data/modal-scene-pilot/venv/bin/python scripts/test-scene-modal.py \
+  --output data/modal-scene-pilot/NEW-RUN
+# Refresh billing only; creates no additional compute:
+data/modal-scene-pilot/venv/bin/python scripts/test-scene-modal.py \
+  --output data/modal-scene-pilot/NEW-RUN --stats
+```
+
+The image contains only the checksum-verified converter and trusted worker script.
+The package is uploaded after sandbox creation. The VM has outbound traffic blocked,
+no injected secrets, no OIDC identity token, no shared volumes, a 120-second lifetime,
+and CPU/memory requests and limits of one physical core and 2 GiB. The converter
+runs as UID 65534 with a minimal environment and a read-only input file. Each of
+the two conversion subprocesses has a 35-second timeout; the controller terminates
+the sandbox in a `finally` block. A fresh output directory and durable attempt ID
+prevent accidental reruns using the same command. No model calls, site database
+access, publication, or badge changes occur.
+
+The initial run recovered nine scenes byte-for-byte identical to the local QEMU
+experiment. Conversion took about 10 seconds, with about 12 seconds of controller
+wall time for sandbox creation, transfer, conversion, and termination. The initial
+image build took about 40 seconds and can be cached on subsequent runs.
+
+Results and artifact hashes are in `result.json` and `attempt.json`. `costs.json`
+and `costs-history.jsonl` retain provider-reported usage. Sandbox cost reports can
+increase as delayed metering arrives; the runner requests the current hour as a
+provisional full bucket, and workspace billing may lag further. Per-sandbox statistics are unavailable on some
+workspaces, so the runner also uses tagged aggregate sandbox costs. Empty reports
+are never interpreted as zero cost. Reported usage is before credit adjustments;
+the $20 ingestion/audit cap controls OpenAI, not Modal infrastructure billing.
+
 ## Source-audit pilot
 
 This is a private CLI dry run, using `gpt-6.2-astra` with high reasoning through
