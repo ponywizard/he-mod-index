@@ -17,17 +17,18 @@ import (
 )
 
 type modelClient struct {
-	app          *app
-	key, model   string
-	budget       int64 // USD millionths; cumulative across runs in this database.
-	client       *http.Client
-	endpoint     string
-	reasoning    string
-	maxOutput    int
-	auditPrompt  string // Frozen instructions for an explicitly requested comparison.
-	auditLineIDs bool   // Production contract; frozen comparisons keep their original inputs.
-	lastUsage    *modelUsage
-	allowanceID  int64 // Optional pre-reserved multi-pass balance in the same ledger.
+	app            *app
+	key, model     string
+	budget         int64 // USD millionths; cumulative across runs in this database.
+	client         *http.Client
+	endpoint       string
+	reasoning      string
+	maxOutput      int
+	auditPrompt    string // Frozen instructions for an explicitly requested comparison.
+	auditLineIDs   bool   // Production contract; frozen comparisons keep their original inputs.
+	lastUsage      *modelUsage
+	allowanceID    int64 // Optional pre-reserved multi-pass balance in the same ledger.
+	wideAuditFinal bool  // Explicit continuation only; never changes ordinary request bounds.
 }
 
 type modelUsage struct {
@@ -48,8 +49,8 @@ func (*modelInputLimitError) Error() string { return "model input exceeds 180 KB
 type modelPrice struct{ input, output float64 }
 
 var modelPrices = map[string]modelPrice{
-	// Standard, short-context pricing verified 2026-11-18. Audit requests remain
-	// below 180 KB, well below Astra's 272K-token long-context threshold.
+	// Standard short-context pricing. Ordinary requests remain below 180 KB.
+	// Explicit wide final synthesis reserves using the long-context tier.
 	"gpt-6.2-astra": {8, 40},
 	"gpt-6.2-sol":   {2, 10},
 	"gpt-6.1-terra": {1, 5},
@@ -57,6 +58,17 @@ var modelPrices = map[string]modelPrice{
 	"gpt-5-nano":    {0.05, 0.40},
 	"gpt-5.4-nano":  {0.20, 1.25},
 	"gpt-5.4-mini":  {0.75, 4.50},
+}
+
+// GPT-6.2 standard pricing: above 272K input tokens, input doubles and output
+// costs 1.5x for the entire request. Verified 2026-11-19 against the model docs.
+func modelPriceForInput(model string, inputTokens int64) modelPrice {
+	p := modelPrices[model]
+	if inputTokens > 272000 && (model == "gpt-6.2-sol" || model == "gpt-6.2-astra") {
+		p.input *= 2
+		p.output *= 1.5
+	}
+	return p
 }
 
 func newModelClient(a *app, model string, budget int64, envFile string) (*modelClient, error) {
@@ -121,10 +133,20 @@ func (c *modelClient) request(stage, instructions string, input any, schema any)
 	if err != nil {
 		return nil, 0, err
 	}
-	if len(b) > 180000 {
+	limit := 180000
+	if c.wideAuditFinal {
+		if stage != "audit_multi_final" || c.model != "gpt-6.2-sol" || reasoning != "xhigh" || maxOutput != auditMultiMaxOutput {
+			return nil, 0, errors.New("wide input is restricted to the explicit Sol xhigh final continuation")
+		}
+		limit = auditWideFinalMaxBytes
+	}
+	if len(b) > limit && c.wideAuditFinal {
+		return nil, 0, errors.New("final synthesis exceeds the bounded wide-input limit")
+	}
+	if len(b) > limit {
 		return nil, 0, &modelInputLimitError{}
 	}
-	price := modelPrices[c.model]
+	price := modelPriceForInput(c.model, int64(len(b)+4096))
 	// One token per UTF-8 byte plus protocol headroom is a deliberately generous
 	// reservation. Charge uncertain/failed requests at this bound, never as free.
 	reserve := int64(math.Ceil(float64(len(b)+4096)*price.input + float64(maxOutput)*price.output))
@@ -137,7 +159,6 @@ func (c *modelClient) call(ctx context.Context, stage, instructions string, inpu
 	if err != nil {
 		return err
 	}
-	price := modelPrices[c.model]
 	// One write statement serializes the budget check and reservation across
 	// processes. Do not hold the ingestion workflow lock over audit networking.
 	id, err := c.reserveUsage(ctx, stage, reserve)
@@ -180,6 +201,7 @@ func (c *modelClient) call(ctx context.Context, stage, instructions string, inpu
 		return err
 	}
 	if result.Usage.Input > 0 {
+		price := modelPriceForInput(c.model, result.Usage.Input)
 		cost := int64(math.Ceil(float64(result.Usage.Input)*price.input + float64(result.Usage.Output)*price.output))
 		if _, err = c.app.db.Exec("UPDATE ingest_usage SET actual_micros=? WHERE id=?", cost, id); err != nil {
 			return err

@@ -64,6 +64,13 @@ func readCompletedMulti(dir string) (auditMultiReport, string, error) {
 			return r, "", err
 		}
 	}
+	if r.Error == (&modelInputLimitError{}).Error() {
+		path = filepath.Join(dir, auditWideFinalPolicy, "report.json")
+		r = auditMultiReport{}
+		if err := auditReadJSON(path, &r); err != nil {
+			return r, "", err
+		}
+	}
 	if !r.Terminal || r.Error != "" || !r.CrossFileCompleted {
 		return r, "", nil
 	}
@@ -126,13 +133,19 @@ func (a *app) completedMultiReview(ctx context.Context, hash string) (auditRepor
 		seenUsage[u.ID] = true
 		return at, nil
 	}
-	if saved.Continuation == auditMultiOverflowPolicy {
-		v, e := prepareAuditMultiContinuation(ctx, c, dir, p)
+	if saved.Continuation == auditMultiOverflowPolicy || saved.Continuation == auditWideFinalPolicy {
+		var v auditMultiContinuation
+		var e error
+		if saved.Continuation == auditWideFinalPolicy {
+			v, e = prepareAuditWideFinal(ctx, c, dir, p)
+		} else {
+			v, e = prepareAuditMultiContinuation(ctx, c, dir, p)
+		}
 		if e != nil {
 			return out, false, e
 		}
 		var recorded auditMultiContinuation
-		if e = auditReadJSON(filepath.Join(dir, auditMultiOverflowPolicy, "validation.json"), &recorded); e != nil {
+		if e = auditReadJSON(filepath.Join(dir, v.Policy, "validation.json"), &recorded); e != nil {
 			return out, false, e
 		}
 		if recorded.hash() != v.hash() {
@@ -144,7 +157,7 @@ func (a *app) completedMultiReview(ctx context.Context, hash string) (auditRepor
 				return out, false, e
 			}
 		}
-		if e = auditReadJSON(filepath.Join(dir, auditMultiOverflowPolicy, "final.json"), &final); e != nil {
+		if e = auditReadJSON(filepath.Join(dir, v.Policy, "final.json"), &final); e != nil {
 			return out, false, e
 		}
 		if final.PlanHash != v.hash() || final.InputHash != v.InputHash {

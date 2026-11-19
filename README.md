@@ -682,6 +682,26 @@ allowance and shared $20 ledger. Publication independently rederives the correct
 from frozen source before accepting the continuation. Ordinary validation remains
 exact, and uncertain paid attempts are never repeated.
 
+When **all** source passes are validated but the final request exceeded the local
+180 KB bound before dispatch, `--resume-wide-final --prepare-only` validates the
+saved passes, attempts and settled charges, and sizes one larger synthesis call.
+This also supports a completed citation-case continuation. No findings, notes or
+source excerpts are dropped. Remove `--prepare-only` to run that one final call.
+It has a hard 768,000-byte request ceiling, Sol xhigh and the same 24,000-token
+output ceiling. Original attempts and failures remain unchanged; derivation and
+final output live in `wide-final-continuation-v1/`. Publication revalidates the
+entire chain after checking current download bytes. Ordinary requests retain
+their 180 KB bound; this does not authorize repeated source reviews.
+
+Reservation uses one input token per serialized byte plus 4,096 tokens of
+headroom and the full output ceiling. [Sol's documented standard pricing](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+doubles input rates and multiplies output rates by 1.5 above 272,000 input tokens;
+wide-call reservations include that tier when the bound could cross it. Actual
+charges use returned token counts and the applicable tier. The new reservation
+plus all previous source charges must fit the original plan allowance, as well
+as the shared $20 cap. Unknown charges remain reserved. This path uses no Modal
+jobs and never establishes complete coverage or applies editorial proposals.
+
 The 12 KB flow-note target in the frozen prompt is advisory. The host validates
 all note citations and coverage, then enforces the actual serialized final
 request's 180 KB limit without dropping notes or excerpts. To continue a legacy

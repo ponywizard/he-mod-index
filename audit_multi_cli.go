@@ -103,6 +103,7 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	contextFile := fs.String("context", "", "inert fixture context (mod_id 0)")
 	resumeOverflow := fs.Bool("resume-note-overflow", false, "validate saved oversized notes and run only the unattempted final pass")
 	resumeCase := fs.Bool("resume-citation-case", false, "derive exact documentation quotations and continue only unattempted passes")
+	resumeWide := fs.Bool("resume-wide-final", false, "reuse all paid source passes for one bounded larger final synthesis")
 	prepare := fs.Bool("prepare-only", false, "freeze plan without OpenAI calls or reservation")
 	allowance := fs.Float64("allowance", 4, "maximum full-plan reservation, within cumulative cap")
 	budget := fs.Float64("budget", 20, "existing cumulative shared cap, at most $20")
@@ -118,6 +119,9 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if fs.NArg() != 0 || *file == "" || (*modID <= 0) == (*contextFile == "") || *steps < 0 || *resumeCase && *resumeOverflow || math.IsNaN(*allowance) || math.IsNaN(*budget) || *allowance <= 0 || *allowance > 20 || *budget <= 0 || *budget > 20 {
 		return errors.New("multipass requires --file and either --mod/--url or --context; finite caps <=$20")
+	}
+	if *resumeWide && (*resumeCase || *resumeOverflow) {
+		return errors.New("choose only one continuation mode")
 	}
 	if modelPrices["gpt-6.2-sol"] != (modelPrice{2, 10}) {
 		return errors.New("multi-pass reservation pricing needs revalidation")
@@ -181,7 +185,7 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	var plan auditMultiPlan
 	err = auditReadMulti(planPath, &plan)
 	if os.IsNotExist(err) {
-		if *resumeOverflow || *resumeCase {
+		if *resumeOverflow || *resumeCase || *resumeWide {
 			return errors.New("continuation requires the original frozen plan")
 		}
 		bundle, e := sandboxAuditMulti(ctx, *file)
@@ -232,6 +236,15 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	if plan.ReservationMicros > int64(math.Floor(*allowance*1e6)) {
 		return errors.New("saved plan exceeds pilot allowance")
 	}
+	if *prepare && *resumeWide {
+		check := auditMultiClient()
+		check.app = a
+		v, err := prepareAuditWideFinal(ctx, check, dir, plan)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"prepared": true, "continuation": v.Policy, "sha256": hash, "source_passes_reused": len(v.results), "max_new_model_calls": 1, "model_calls": 0, "modal_jobs": 0, "final_request_bytes": v.InputBytes, "reservation_usd": float64(v.ReservationMicros) / 1e6, "original_source_cost_usd": float64(v.SourceCostMicros) / 1e6, "context_current": auditContextHash(current) == auditContextHash(plan.Context)})
+	}
 	if *prepare && *resumeCase {
 		check := auditMultiClient()
 		check.app = a
@@ -262,7 +275,9 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	client.client.Transport.(*http.Transport).ResponseHeaderTimeout = 8 * time.Minute
 	var report auditMultiReport
 	var runErr error
-	if *resumeCase {
+	if *resumeWide {
+		report, runErr = continueAuditWideFinal(ctx, client, dir, plan)
+	} else if *resumeCase {
 		report, runErr = continueAuditMultiCase(ctx, client, dir, plan, *steps)
 	} else if *resumeOverflow {
 		report, runErr = continueAuditMulti(ctx, client, dir, plan)

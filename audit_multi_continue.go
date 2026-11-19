@@ -15,18 +15,20 @@ const auditMultiOverflowPolicy = "flow-overflow-continuation-v1"
 const auditMultiOverflowError = "flow notes exceed final-pass allowance"
 
 type auditMultiContinuation struct {
-	Policy             string   `json:"policy"`
-	PlanHash           string   `json:"plan_sha256"`
-	ParentReportHash   string   `json:"parent_report_sha256"`
-	SourceReportHashes []string `json:"source_report_sha256"`
-	InputHash          string   `json:"input_sha256"`
-	InputBytes         int      `json:"input_bytes"`
-	ReservationMicros  int64    `json:"reservation_micros"`
-	SourceCostMicros   int64    `json:"source_cost_micros"`
-	usages             []modelUsage
-	results            []auditMultiResult
-	input              map[string]any
-	excerpts           []auditMultiExcerpt
+	Policy                 string   `json:"policy"`
+	PlanHash               string   `json:"plan_sha256"`
+	ParentReportHash       string   `json:"parent_report_sha256"`
+	SourceReportHashes     []string `json:"source_report_sha256"`
+	InputHash              string   `json:"input_sha256"`
+	InputBytes             int      `json:"input_bytes"`
+	ReservationMicros      int64    `json:"reservation_micros"`
+	SourceCostMicros       int64    `json:"source_cost_micros"`
+	UpstreamValidationHash string   `json:"upstream_validation_sha256,omitempty"`
+	SourceAttemptHashes    []string `json:"source_attempt_sha256,omitempty"`
+	usages                 []modelUsage
+	results                []auditMultiResult
+	input                  map[string]any
+	excerpts               []auditMultiExcerpt
 }
 
 func (v auditMultiContinuation) hash() string { b, _ := json.Marshal(v); return auditHash(b) }
@@ -159,7 +161,18 @@ func continueAuditMulti(ctx context.Context, c *modelClient, dir string, p audit
 	if err != nil {
 		return report, err
 	}
-	dir = filepath.Join(dir, auditMultiOverflowPolicy)
+	return executeAuditMultiFinal(ctx, c, dir, p, v)
+}
+
+func executeAuditMultiFinal(ctx context.Context, c *modelClient, dir string, p auditMultiPlan, v auditMultiContinuation) (auditMultiReport, error) {
+	var err error
+	report := newAuditMultiReport(p)
+	report.Continuation = v.Policy
+	if c.model != "gpt-6.2-sol" || c.reasoning != "xhigh" || c.maxOutput != auditMultiMaxOutput {
+		return report, errors.New("final continuation requires Sol xhigh")
+	}
+	c.wideAuditFinal = v.Policy == auditWideFinalPolicy
+	dir = filepath.Join(dir, v.Policy)
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return report, err
 	}
@@ -176,7 +189,7 @@ func continueAuditMulti(ctx context.Context, c *modelClient, dir string, p audit
 	} else {
 		return report, err
 	}
-	id, err := reserveAuditMulti(ctx, c, p.Inspection.SHA256+":"+auditMultiOverflowPolicy, v.hash(), v.ReservationMicros)
+	id, err := reserveAuditMulti(ctx, c, p.Inspection.SHA256+":"+v.Policy, v.hash(), v.ReservationMicros)
 	if err != nil {
 		return report, err
 	}

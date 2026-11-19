@@ -55,7 +55,10 @@ class MultiPilotTests(unittest.TestCase):
     def test_breeze_citation_recovery_uses_child_cache(self):
         self.check_service_export(False, breeze=True, citation=True)
 
-    def check_service_export(self, resume, breeze=False, changed=False, citation=False):
+    def test_breeze_wide_final_uses_only_final_child_cache(self):
+        self.check_service_export(False, breeze=True, wide=True)
+
+    def check_service_export(self, resume, breeze=False, changed=False, citation=False, wide=False):
         module = runpy.run_path(str(Path(__file__).with_name("run-audit-multipass.py")))
         run = module["main"]
         with tempfile.TemporaryDirectory() as temp:
@@ -66,6 +69,9 @@ class MultiPilotTests(unittest.TestCase):
                 (bundle / "manifest.json").write_text(json.dumps(manifest))
             if citation:
                 manifest["resume_citation_case"] = True
+                (bundle / "manifest.json").write_text(json.dumps(manifest))
+            if wide:
+                manifest["resume_wide_final"] = True
                 (bundle / "manifest.json").write_text(json.dumps(manifest))
             def path(value):
                 p = Path(value)
@@ -82,6 +88,9 @@ class MultiPilotTests(unittest.TestCase):
                 cache.mkdir()
             if citation:
                 cache = cache / "citation-case-continuation-v1"
+                cache.mkdir()
+            if wide:
+                cache = cache / "wide-final-continuation-v1"
                 cache.mkdir()
             calls = []
             report = {"state": "incomplete", "source_passes": 2, "completed_source_passes": 2,
@@ -104,10 +113,11 @@ class MultiPilotTests(unittest.TestCase):
                 self.assertEqual(args[args.index("--mod")+1], "1" if breeze else "19")
                 self.assertEqual("--resume-note-overflow" in args, resume)
                 self.assertEqual("--resume-citation-case" in args, citation)
+                self.assertEqual("--resume-wide-final" in args, wide)
                 if "--prepare-only" in args:
                     return subprocess.CompletedProcess(args, 0, '{"prepared":true,"model_calls":0}', '')
                 (cache / "report.json").write_text(json.dumps(report))
-                (cache / ("final.json" if resume else "pass-01.json")).write_text('{"result":{"summary":"inert"}}')
+                (cache / ("final.json" if resume or wide else "pass-01.json")).write_text('{"result":{"summary":"inert"}}')
                 return subprocess.CompletedProcess(args, 0, json.dumps(report), '')
             output = io.StringIO()
             with mock.patch.dict(run.__globals__, {"Path": path, "__file__": str(bundle / "run.py")}), \
@@ -132,7 +142,7 @@ class MultiPilotTests(unittest.TestCase):
             self.assertEqual(summary["modal_monthly_cap_usd"], 15)
             self.assertFalse(summary["public_badges_changed_by_pilot"])
             self.assertFalse((bundle / "results/plan.json").exists())
-            if resume:
+            if resume or wide:
                 self.assertTrue((bundle / "results/final.json").exists())
                 self.assertFalse((bundle / "results/pass-01.json").exists())
 
