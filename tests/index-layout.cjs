@@ -51,6 +51,8 @@ const mods = [
 for (const m of mods) m.security_review = {state: ['no_findings', 'findings', 'incomplete', 'red_flag'][m.id - 1], complete: m.id === 1, total: 1, reviewed: 1};
 const auditFixture = {summary: {state: 'findings', complete: false}, reports: [{version:'1.2.0', url:'https://example.org/mod.pck', current_release:true, fresh:true, sha256:'a'.repeat(64), checked_at:timestamp, reviewed_at:timestamp, model:'gpt-6.2-sol', reasoning:'xhigh', state:'findings', complete:false, summary:'A suspicious call.', scope:'Static review only.', issues:[{path:'native.dll',detail:'Opaque content remains.'}], findings:[{severity:'high',title:'Example finding',detail:'<img src=x onerror="window.unsafe=true">',evidence:[{path:'main.gd',line:2,quote:'<script>window.unsafe=true</script>'}]}]}]};
 auditFixture.reports[0].multi_pass = {source_passes:2,cross_file_completed:true,open_questions:['<img src=x onerror="window.unsafe=true"> Check host validation.']};
+auditFixture.reports[0].resolved_url = 'https://codeload.github.com/o/r/zip/' + 'a'.repeat(40);
+auditFixture.reports[0].issues.push({path:'release',code:'release_source_only',detail:'Release binaries remain unverified.'});
 const gallery = [1, 2, 3].map(n => ({image_url: `/uploads/gallery-${n}.jpg`, thumbnail_url: `/uploads/gallery-${n}-thumb.jpg`, source_url: `https://desuarchive.org/mlp/thread/40000000/#4000000${n}`, version: `${n}.0`, description: n === 1 ? '<img src=x onerror="window.unsafe=true"> Source image' : `Screenshot for version ${n}.0`, posted_at: timestamp + n}));
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGpcAAAAASUVORK5CYII=', 'base64');
 const files = new Map(['index.html', 'app.js', 'editor.js', 'style.css', 'default-mod.png'].map(name => [name, fs.readFileSync(path.join(root, 'web', name))]));
@@ -153,6 +155,8 @@ async function screenshot(name) {
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'needs_download'}).text"), /direct package/);
   assert.equal(await evaluate("renderAuditReports({summary:{state:'incomplete',progress:'inspection_limit'},reports:[{version:'1',url:'https://example.org/mod.pck',state:'incomplete',model_reviewed:false,model:'gpt-6.2-sol',reviewed_at:0,issues:[],findings:[]}]}).includes('gpt-6.2-sol')"), false);
   assert.equal(await evaluate("document.querySelector('.audit-questions').open"), false);
+  assert.equal(await evaluate("Array.from(document.querySelectorAll('.audit-artifact a')).find(a => a.href.includes('codeload.github.com')).textContent"), 'Release source archive');
+  assert.match(await evaluate("document.querySelector('.audit-coverage').textContent"), /Release binaries not verified/);
   assert.match(await evaluate("document.querySelector('.audit-questions').textContent"), /Check host validation/);
   assert.equal(await evaluate("document.querySelector('.audit-questions img')"), null);
   assert.match(await evaluate("document.querySelector('a[download][href$=\"security-review.txt\"]').getAttribute('href')"), /security-review\.txt$/);

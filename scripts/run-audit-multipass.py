@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checksummed Mirror Pool multi-pass pilot. Site stays online; no deployment.
+"""Checksummed multi-pass pilot. Site stays online; no deployment.
 
 The existing service account runs the CLI against its shared usage ledger.
 No listing or public report is changed. Existing attempt files are never removed.
@@ -14,6 +14,15 @@ import pwd
 import stat
 import subprocess
 import tempfile
+
+PILOTS = {
+    "mirror": {"mod_id": 19, "url": "https://u.pone.rs/mgssnjgv.zip", "file": "mirror.zip",
+               "allowance": "4", "work": "multipass-mirror-v1", "recovery": True, "name": "Mirror Pool"},
+    "breeze-source-v1": {"mod_id": 1, "url": "https://github.com/ponywizard/breeze-tts-pny/releases/tag/v0.3.3",
+                         "file": "breeze-source.zip", "allowance": "6.081920", "work": "multipass-breeze-source-v1",
+                         "recovery": False, "name": "Breeze release source",
+                         "resolved_url": "https://codeload.github.com/ponywizard/breeze-tts-pny/zip/21acf84843ae7a771a77a32263c396e882eb422e"},
+}
 
 
 def read_regular(path, limit):
@@ -59,19 +68,24 @@ def values(raw):
 
 def verified_bundle(bundle):
     manifest = json.loads(read_regular(bundle / "manifest.json", 65536))
-    if set(manifest["files"]) != {"he-mod-index", "mirror.zip"}:
+    pilot = PILOTS.get(manifest.get("pilot", "mirror"))
+    if pilot is None:
+        raise RuntimeError("Unexpected pilot")
+    if set(manifest["files"]) != {"he-mod-index", pilot["file"]}:
         raise RuntimeError("Unexpected bundle files")
     if type(manifest.get("resume_note_overflow", False)) is not bool:
         raise RuntimeError("Invalid continuation mode")
+    if manifest.get("resume_note_overflow") and not pilot["recovery"]:
+        raise RuntimeError("Unexpected source-pilot continuation")
     blobs = {}
     for name, digest in manifest["files"].items():
         data = read_regular(bundle / name, 128 << 20 if name == "he-mod-index" else 64 << 20)
         if hashlib.sha256(data).hexdigest() != digest:
             raise RuntimeError("Checksum mismatch: " + name)
         blobs[name] = data
-    if manifest["artifact_sha256"] != hashlib.sha256(blobs["mirror.zip"]).hexdigest():
+    if manifest["artifact_sha256"] != hashlib.sha256(blobs[pilot["file"]]).hexdigest():
         raise RuntimeError("Artifact identity mismatch")
-    if manifest["mod_id"] != 19 or manifest["url"] != "https://u.pone.rs/mgssnjgv.zip":
+    if manifest["mod_id"] != pilot["mod_id"] or manifest["url"] != pilot["url"]:
         raise RuntimeError("Unexpected pilot listing")
     return manifest, blobs
 
@@ -82,6 +96,7 @@ def main():
     args = parser.parse_args()
     bundle = Path(__file__).resolve().parent
     manifest, blobs = verified_bundle(bundle)
+    pilot = PILOTS[manifest.get("pilot", "mirror")]
     if args.check_only:
         print(json.dumps({"bundle_verified": True, "model_calls": 0}))
         return
@@ -93,7 +108,7 @@ def main():
     config = values(config_bytes)
     if decimal.Decimal(config.get("INGEST_BUDGET_USD", "0")) != 20:
         raise RuntimeError("Expected the existing $20 cumulative cap")
-    work = Path("/srv/he-mod-index/audit-pilot/multipass-mirror-v1")
+    work = Path("/srv/he-mod-index/audit-pilot") / pilot["work"]
     work.mkdir(mode=0o750, parents=True, exist_ok=True)
     os.chown(work, 0, service.pw_gid)
     os.chmod(work, 0o750)
@@ -118,8 +133,14 @@ def main():
         return json.loads(result.stdout)["spent_or_reserved_micros"]
 
     before = status()
-    arguments = ["multipass", "--file", str(work / "mirror.zip"), "--mod", "19",
-                 "--url", manifest["url"], "--budget", "20", "--allowance", "4", "--recover-scenes",
+    if pilot.get("resolved_url"):
+        resolution = command(["resolve", "--url", manifest["url"]], 120)
+        if resolution.returncode or json.loads(resolution.stdout).get("resolved_url") != pilot["resolved_url"]:
+            raise RuntimeError("Release tag changed or resolution failed; no model calls made")
+    arguments = ["multipass", "--file", str(work / pilot["file"]), "--mod", str(pilot["mod_id"]),
+                 "--url", manifest["url"], "--budget", "20", "--allowance", pilot["allowance"]]
+    if pilot["recovery"]:
+        arguments += ["--recover-scenes",
                  "--python", "/srv/he-mod-index/audit-tools/venv/bin/python",
                  "--bridge", "/srv/he-mod-index/audit-tools/modal-recovery.py",
                  "--gdre-zip", "/srv/he-mod-index/audit-tools/gdre.zip",
@@ -128,7 +149,8 @@ def main():
         arguments.append("--resume-note-overflow")
         print("Validating both saved source passes; at most one new cross-file call. Original reports and attempts are preserved. Site remains online.", flush=True)
     else:
-        print("Mirror Pool multi-pass dry run; site remains online. Up to $4 reserved within the shared $20 cap; Modal retains its $15 monthly cap.", flush=True)
+        print(f"{pilot['name']} multi-pass dry run; site remains online. Up to ${pilot['allowance']} reserved within the shared $20 cap; "
+              + ("Modal retains its $15 monthly cap." if pilot["recovery"] else "no Modal jobs."), flush=True)
     prepare = command([*arguments, "--prepare-only"])
     if prepare.returncode:
         raise RuntimeError(prepare.stderr.strip() or "Preparation failed")
@@ -145,7 +167,7 @@ def main():
     os.chown(export, operator.pw_uid, operator.pw_gid)
     # Export reports with short finding/flow quotations; never export the source
     # snapshot, credentials, account records, database or full model inputs.
-    report_names = ["report.json", "validation.json", "final.json"] if manifest.get("resume_note_overflow") else ["report.json", *[f"pass-{n:02d}.json" for n in range(1, 10)]]
+    report_names = ["report.json", "validation.json", "final.json"] if manifest.get("resume_note_overflow") else ["report.json", *[f"pass-{n:02d}.json" for n in range(1, 18)]]
     for name in report_names:
         path = cache / name
         if path.exists():

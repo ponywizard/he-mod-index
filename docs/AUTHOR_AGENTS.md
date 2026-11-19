@@ -24,7 +24,10 @@ Do not register accounts or call write endpoints as part of this workflow.
   limits and unreadable content do not count as model reviews. `status` explains
   queued/running, download, inspection, validation, size-limit, partial-review,
   or stale outcomes. `resolved_url`, when present, records the package selected
-  from the listed URL without changing the listing's downloads.
+  from the listed URL without changing the listing's downloads. A GitHub release
+  with ambiguous assets may resolve to its commit-pinned source archive instead.
+  The `release_source_only` coverage issue means shipped binaries and external
+  components remain unverified; source-only reports never count as complete.
   `multi_pass`, when present, contains `source_passes`, `cross_file_completed`
   and `open_questions` remaining after synthesis. These reviews retain incomplete
   coverage; findings can include game-state and compatibility defects as well as

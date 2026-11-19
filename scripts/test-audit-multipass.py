@@ -15,15 +15,19 @@ from unittest import mock
 
 
 class MultiPilotTests(unittest.TestCase):
-    def fixture(self, root):
+    def fixture(self, root, breeze=False):
         bundle = root / "bundle"
         bundle.mkdir()
-        blobs = {"he-mod-index": b"inert executable fixture", "mirror.zip": b"inert package fixture"}
+        artifact = "breeze-source.zip" if breeze else "mirror.zip"
+        blobs = {"he-mod-index": b"inert executable fixture", artifact: b"inert package fixture"}
         for name, data in blobs.items():
             (bundle / name).write_bytes(data)
         manifest = {"revision": "fixture", "mod_id": 19, "url": "https://u.pone.rs/mgssnjgv.zip",
                     "files": {name: hashlib.sha256(data).hexdigest() for name, data in blobs.items()},
-                    "artifact_sha256": hashlib.sha256(blobs["mirror.zip"]).hexdigest()}
+                    "artifact_sha256": hashlib.sha256(blobs[artifact]).hexdigest()}
+        if breeze:
+            manifest.update(pilot="breeze-source-v1", mod_id=1,
+                            url="https://github.com/ponywizard/breeze-tts-pny/releases/tag/v0.3.3")
         (bundle / "manifest.json").write_text(json.dumps(manifest))
         return bundle, manifest
 
@@ -42,12 +46,18 @@ class MultiPilotTests(unittest.TestCase):
     def test_continuation_uses_child_cache_and_flag(self):
         self.check_service_export(True)
 
-    def check_service_export(self, resume):
+    def test_breeze_uses_pinned_source_shared_cap_and_no_modal(self):
+        self.check_service_export(False, breeze=True)
+
+    def test_breeze_changed_tag_stops_before_any_model_call(self):
+        self.check_service_export(False, breeze=True, changed=True)
+
+    def check_service_export(self, resume, breeze=False, changed=False):
         module = runpy.run_path(str(Path(__file__).with_name("run-audit-multipass.py")))
         run = module["main"]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            bundle, manifest = self.fixture(root)
+            bundle, manifest = self.fixture(root, breeze)
             if resume:
                 manifest["resume_note_overflow"] = True
                 (bundle / "manifest.json").write_text(json.dumps(manifest))
@@ -74,10 +84,15 @@ class MultiPilotTests(unittest.TestCase):
                 self.assertEqual(kwargs["extra_groups"], [])
                 if args[-1] == "status":
                     return subprocess.CompletedProcess(args, 0, '{"spent_or_reserved_micros":7589698}', '')
+                if args[2] == "resolve":
+                    self.assertTrue(breeze)
+                    resolved = "changed" if changed else module["PILOTS"]["breeze-source-v1"]["resolved_url"]
+                    return subprocess.CompletedProcess(args, 0, json.dumps({"resolved_url":resolved}), '')
                 self.assertEqual(args[2], "multipass")
                 self.assertEqual(args[args.index("--budget")+1], "20")
-                self.assertEqual(args[args.index("--allowance")+1], "4")
-                self.assertIn("--recover-scenes", args)
+                self.assertEqual(args[args.index("--allowance")+1], "6.081920" if breeze else "4")
+                self.assertEqual("--recover-scenes" in args, not breeze)
+                self.assertEqual(args[args.index("--mod")+1], "1" if breeze else "19")
                 self.assertEqual("--resume-note-overflow" in args, resume)
                 if "--prepare-only" in args:
                     return subprocess.CompletedProcess(args, 0, '{"prepared":true,"model_calls":0}', '')
@@ -90,11 +105,17 @@ class MultiPilotTests(unittest.TestCase):
                  mock.patch("pwd.getpwnam", return_value=SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())), \
                  mock.patch("os.chown"), mock.patch("os.fchown"), \
                  mock.patch("subprocess.run", side_effect=command), contextlib.redirect_stdout(output):
+                if changed:
+                    with self.assertRaisesRegex(RuntimeError, "Release tag changed"):
+                        run()
+                    self.assertEqual(len(calls), 2)
+                    self.assertFalse((bundle / "results").exists())
+                    return
                 run()
                 run()
             self.assertNotIn("synthetic-test-key", output.getvalue())
             self.assertEqual(marker.read_text(), "durable original attempt")
-            self.assertEqual(len(calls), 8)
+            self.assertEqual(len(calls), 10 if breeze else 8)
             summary = json.loads((bundle / "results/run.json").read_text())
             self.assertTrue(summary["configuration_preserved"])
             self.assertEqual(summary["application_cap_usd"], 20)

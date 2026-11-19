@@ -77,6 +77,7 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 		p.Fresh = false
 		return p
 	}
+	r = scopeAuditReleaseSource(r, j.URL, r.ResolvedURL)
 	p.State, p.ReviewedAt, p.Scope, p.Model, p.Reasoning = r.State, r.CreatedAt, r.Scope, r.Model, r.Reasoning
 	if validURL(r.ResolvedURL) {
 		p.ResolvedURL = r.ResolvedURL

@@ -651,7 +651,7 @@ original lines, and packs requests using their actual serialized size. Original
 file/chunk hashes and global line numbers remain authoritative. Oversized lines,
 structural limits and encrypted packages stop before model calls; encrypted
 content is reported as a red flag. Ordinary single-pass limits are unchanged.
-The pilot permits at most eight source passes plus a final cross-file pass, using
+The pilot permits at most sixteen source passes plus a final cross-file pass, using
 Sol xhigh with a 24,000-token output ceiling. `--allowance` bounds the full plan's
 reservation, not a separate budget: all calls still use the existing cumulative
 $20 ingestion/audit ledger. The entire worst-case allowance is held before the
@@ -831,9 +831,13 @@ audits do not hold the ingestion workflow lock while downloading or reviewing.
 Packages are downloaded with pinned public-IP checks, hashed, inspected in a
 networkless Bubblewrap child, and optionally recovered in the existing Modal VM.
 Landing pages are held as unsupported instead of being mistaken for mod source.
-GitHub file links resolve to raw downloads. Tagged GitHub releases resolve only
-when exactly one supported uploaded asset is available; ambiguous releases need
-an explicit package link. Resolution preserves the listed URL, records the chosen
+GitHub file links resolve to raw downloads. Tagged GitHub releases use a single supported uploaded asset when unambiguous.
+Otherwise the resolver peels the release tag to an exact commit and downloads
+that commit’s source ZIP. These reports are explicitly source-only: release
+binaries, external dependencies and separately distributed components remain
+unverified. They cannot earn green coverage or automatically change listing copy.
+The automatic worker retains its $4 whole-plan limit; larger source repositories
+need an explicitly sized CLI pilot within the same $20 cumulative cap. Resolution preserves the listed URL, records the chosen
 download URL in the report, and retains public-IP pinning through redirects.
 Raw Python joins GDScript as a supported direct source format. No code is executed.
 An interrupted/failed paid attempt is not automatically repeated for identical

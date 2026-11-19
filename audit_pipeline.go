@@ -262,6 +262,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 
 func (a *app) storeAuditJobReport(ctx context.Context, j auditJob, verified auditReport, resolved, hash string, checked int64) error {
 	verified.ResolvedURL = resolved
+	verified = scopeAuditReleaseSource(verified, j.URL, resolved)
 	encoded, err := json.Marshal(verified)
 	if err != nil {
 		return err
@@ -471,6 +472,9 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 		return json.NewEncoder(out).Encode(map[string]any{"queued": true, "model_calls": 0})
 	}
 	if err = a.queueNewDownloadFormats(ctx); err != nil {
+		return err
+	}
+	if err = a.queueGitHubSourceReviews(ctx); err != nil {
 		return err
 	}
 	// The audit worker has its own exclusive lock. API reservations are atomic
