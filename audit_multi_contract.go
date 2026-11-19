@@ -223,10 +223,8 @@ func (p auditMultiPlan) validate(r auditMultiResult, ids []string, excerpts []au
 	if (r.Conclusion != "findings" && r.Conclusion != "no_findings" && r.Conclusion != "incomplete") || (len(r.Findings) > 0) != (r.Conclusion == "findings") || (len(r.Unresolved) > 0 && r.Conclusion == "no_findings") {
 		return errors.New("inconsistent multi-pass conclusion")
 	}
-	flowBytes, _ := json.Marshal(r.Flows)
-	if len(flowBytes) > 12000 {
-		return errors.New("flow notes exceed final-pass allowance")
-	}
+	// The 12 KB prompt target is advisory. Validate all evidence here; the
+	// serialized final request enforces the actual 180 KB transport bound.
 	covered := map[string]bool{}
 	validate := func(e auditEvidence) error {
 		ch, ok := p.chunk(e.Path)

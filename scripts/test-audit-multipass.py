@@ -37,11 +37,20 @@ class MultiPilotTests(unittest.TestCase):
                 module["verified_bundle"](bundle)
 
     def test_service_identity_caps_and_private_export(self):
+        self.check_service_export(False)
+
+    def test_continuation_uses_child_cache_and_flag(self):
+        self.check_service_export(True)
+
+    def check_service_export(self, resume):
         module = runpy.run_path(str(Path(__file__).with_name("run-audit-multipass.py")))
         run = module["main"]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             bundle, manifest = self.fixture(root)
+            if resume:
+                manifest["resume_note_overflow"] = True
+                (bundle / "manifest.json").write_text(json.dumps(manifest))
             def path(value):
                 p = Path(value)
                 return root / str(p).lstrip("/") if p.is_absolute() and not p.is_relative_to(root) else p
@@ -52,6 +61,9 @@ class MultiPilotTests(unittest.TestCase):
             cache.mkdir(parents=True)
             marker = cache / "pass-01.attempt.json"
             marker.write_text("durable original attempt")
+            if resume:
+                cache = cache / "flow-overflow-continuation-v1"
+                cache.mkdir()
             calls = []
             report = {"state": "incomplete", "source_passes": 2, "completed_source_passes": 2,
                       "cross_file_completed": True, "findings": []}
@@ -66,10 +78,11 @@ class MultiPilotTests(unittest.TestCase):
                 self.assertEqual(args[args.index("--budget")+1], "20")
                 self.assertEqual(args[args.index("--allowance")+1], "4")
                 self.assertIn("--recover-scenes", args)
+                self.assertEqual("--resume-note-overflow" in args, resume)
                 if "--prepare-only" in args:
                     return subprocess.CompletedProcess(args, 0, '{"prepared":true,"model_calls":0}', '')
                 (cache / "report.json").write_text(json.dumps(report))
-                (cache / "pass-01.json").write_text('{"result":{"summary":"inert"}}')
+                (cache / ("final.json" if resume else "pass-01.json")).write_text('{"result":{"summary":"inert"}}')
                 return subprocess.CompletedProcess(args, 0, json.dumps(report), '')
             output = io.StringIO()
             with mock.patch.dict(run.__globals__, {"Path": path, "__file__": str(bundle / "run.py")}), \
@@ -88,6 +101,9 @@ class MultiPilotTests(unittest.TestCase):
             self.assertEqual(summary["modal_monthly_cap_usd"], 15)
             self.assertFalse(summary["public_badges_changed_by_pilot"])
             self.assertFalse((bundle / "results/plan.json").exists())
+            if resume:
+                self.assertTrue((bundle / "results/final.json").exists())
+                self.assertFalse((bundle / "results/pass-01.json").exists())
 
 
 if __name__ == "__main__":

@@ -61,6 +61,8 @@ def verified_bundle(bundle):
     manifest = json.loads(read_regular(bundle / "manifest.json", 65536))
     if set(manifest["files"]) != {"he-mod-index", "mirror.zip"}:
         raise RuntimeError("Unexpected bundle files")
+    if type(manifest.get("resume_note_overflow", False)) is not bool:
+        raise RuntimeError("Invalid continuation mode")
     blobs = {}
     for name, digest in manifest["files"].items():
         data = read_regular(bundle / name, 128 << 20 if name == "he-mod-index" else 64 << 20)
@@ -122,7 +124,11 @@ def main():
                  "--bridge", "/srv/he-mod-index/audit-tools/modal-recovery.py",
                  "--gdre-zip", "/srv/he-mod-index/audit-tools/gdre.zip",
                  "--modal-env-file", "/etc/he-mod-index-modal.env"]
-    print("Mirror Pool multi-pass dry run; site remains online. Up to $4 reserved within the shared $20 cap; Modal retains its $15 monthly cap.", flush=True)
+    if manifest.get("resume_note_overflow"):
+        arguments.append("--resume-note-overflow")
+        print("Validating both saved source passes; at most one new cross-file call. Original reports and attempts are preserved. Site remains online.", flush=True)
+    else:
+        print("Mirror Pool multi-pass dry run; site remains online. Up to $4 reserved within the shared $20 cap; Modal retains its $15 monthly cap.", flush=True)
     prepare = command([*arguments, "--prepare-only"])
     if prepare.returncode:
         raise RuntimeError(prepare.stderr.strip() or "Preparation failed")
@@ -132,18 +138,22 @@ def main():
         print(result.stderr.strip(), flush=True)
     report = json.loads(result.stdout) if result.stdout.strip() else {}
     cache = Path(env["DATA_DIR"]) / "audits/multipass-sol-xhigh-v1" / manifest["artifact_sha256"]
+    if manifest.get("resume_note_overflow"):
+        cache = cache / "flow-overflow-continuation-v1"
     export = bundle / "results"
     export.mkdir(mode=0o700, exist_ok=True)
     os.chown(export, operator.pw_uid, operator.pw_gid)
     # Export reports with short finding/flow quotations; never export the source
     # snapshot, credentials, account records, database or full model inputs.
-    for name in ["report.json", *[f"pass-{n:02d}.json" for n in range(1, 10)]]:
+    report_names = ["report.json", "validation.json", "final.json"] if manifest.get("resume_note_overflow") else ["report.json", *[f"pass-{n:02d}.json" for n in range(1, 10)]]
+    for name in report_names:
         path = cache / name
         if path.exists():
             save(export / name, read_regular(path, 2 << 20), operator.pw_uid, operator.pw_gid, 0o600)
     after = status()
     summary = {"revision": manifest["revision"], "command_ok": result.returncode == 0,
-               "state": report.get("state"), "source_passes": report.get("source_passes"),
+               "state": report.get("state"), "continuation": report.get("continuation"),
+               "source_passes": report.get("source_passes"),
                "completed_source_passes": report.get("completed_source_passes"),
                "cross_file_completed": report.get("cross_file_completed"),
                "findings": len(report.get("findings", [])),

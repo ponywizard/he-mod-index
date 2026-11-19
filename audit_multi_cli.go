@@ -101,6 +101,7 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	modID := fs.Int64("mod", 0, "current listing context")
 	rawURL := fs.String("url", "", "current listing download URL")
 	contextFile := fs.String("context", "", "inert fixture context (mod_id 0)")
+	resumeOverflow := fs.Bool("resume-note-overflow", false, "validate saved oversized notes and run only the unattempted final pass")
 	prepare := fs.Bool("prepare-only", false, "freeze plan without OpenAI calls or reservation")
 	allowance := fs.Float64("allowance", 4, "maximum full-plan reservation, within cumulative cap")
 	budget := fs.Float64("budget", 20, "existing cumulative shared cap, at most $20")
@@ -179,6 +180,9 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	var plan auditMultiPlan
 	err = auditReadMulti(planPath, &plan)
 	if os.IsNotExist(err) {
+		if *resumeOverflow {
+			return errors.New("continuation requires the original frozen plan")
+		}
 		bundle, e := sandboxAuditMulti(ctx, *file)
 		if e != nil {
 			return e
@@ -227,6 +231,15 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	if plan.ReservationMicros > int64(math.Floor(*allowance*1e6)) {
 		return errors.New("saved plan exceeds pilot allowance")
 	}
+	if *prepare && *resumeOverflow {
+		check := auditMultiClient()
+		check.app = a
+		v, err := prepareAuditMultiContinuation(ctx, check, dir, plan)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"prepared": true, "continuation": v.Policy, "sha256": hash, "source_passes_reused": len(plan.Passes), "max_new_model_calls": 1, "model_calls": 0, "modal_jobs": 0, "final_request_bytes": v.InputBytes, "reservation_usd": float64(v.ReservationMicros) / 1e6, "original_source_cost_usd": float64(v.SourceCostMicros) / 1e6, "context_current": auditContextHash(current) == auditContextHash(plan.Context)})
+	}
 	if *prepare {
 		return json.NewEncoder(out).Encode(map[string]any{"prepared": true, "sha256": hash, "source_passes": len(plan.Passes), "cross_file_passes": 1, "reservation_usd": float64(plan.ReservationMicros) / 1e6, "model_calls": 0, "recovered_scenes": len(plan.Inspection.Recovery), "context_current": auditContextHash(current) == auditContextHash(plan.Context)})
 	}
@@ -237,7 +250,13 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	client.reasoning, client.maxOutput = "xhigh", auditMultiMaxOutput
 	client.client.Timeout = 8 * time.Minute
 	client.client.Transport.(*http.Transport).ResponseHeaderTimeout = 8 * time.Minute
-	report, runErr := executeAuditMulti(ctx, client, dir, plan, *steps)
+	var report auditMultiReport
+	var runErr error
+	if *resumeOverflow {
+		report, runErr = continueAuditMulti(ctx, client, dir, plan)
+	} else {
+		report, runErr = executeAuditMulti(ctx, client, dir, plan, *steps)
+	}
 	if err = json.NewEncoder(out).Encode(report); err != nil {
 		return err
 	}

@@ -669,6 +669,21 @@ artifacts. Preserve the cache and ledger together. Do not delete an attempt or
 edit a plan to force a retry. A crashed attempt without its result needs operator
 investigation; its reservation remains held.
 
+The 12 KB flow-note target in the frozen prompt is advisory. The host validates
+all note citations and coverage, then enforces the actual serialized final
+request's 180 KB limit without dropping notes or excerpts. To continue a legacy
+`flow notes exceed final-pass allowance` failure, add `--resume-note-overflow`
+to the same command (use `--prepare-only` first for a no-call check). This narrow
+continuation requires all source responses and their settled ledger entries,
+validates them against the frozen source, and refuses any existing original
+final-pass attempt. It stores derived validation and the single final call in
+`flow-overflow-continuation-v1/`, preserving every original file and ledger row.
+The new final-call reservation shares the cumulative cap and, together with the
+settled source cost, must remain within the original plan allowance. It neither
+reruns source passes nor invokes Modal. Invalid citations, uncertain attempts,
+other failure types and final requests that still exceed the size limit stop
+without another paid call.
+
 Source passes produce validated findings and cited flow notes. The final pass
 examines those notes with exact source excerpts selected by the host. Earlier
 findings cannot be erased by the synthesis, and citations to unseen excerpts are

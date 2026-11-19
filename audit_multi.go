@@ -21,6 +21,7 @@ type auditMultiReport struct {
 	Policy                string         `json:"policy"`
 	SHA256                string         `json:"sha256"`
 	PlanHash              string         `json:"plan_sha256"`
+	Continuation          string         `json:"continuation,omitempty"`
 	ContextHash           string         `json:"context_sha256"`
 	Model                 string         `json:"model"`
 	Reasoning             string         `json:"reasoning"`
@@ -77,9 +78,7 @@ func auditMultiAttempt(path string, data any) error {
 
 func executeAuditMulti(ctx context.Context, client *modelClient, dir string, p auditMultiPlan, steps int) (auditMultiReport, error) {
 	planHash := auditMultiPlanHash(p)
-	report := auditMultiReport{Policy: p.Policy, SHA256: p.Inspection.SHA256, PlanHash: planHash, Model: "gpt-6.2-sol", Reasoning: "xhigh", State: "incomplete", DryRun: true, SourcePasses: len(p.Passes), Findings: []auditFinding{}, Usage: []modelUsage{}, Issues: p.Inspection.Issues, Limitations: []string{"Final cross-file analysis uses validated notes and selected original excerpts, not a simultaneous review of every source file.", "Opaque components remain unreviewed. This pilot does not publish security badges, approve releases, or edit listings."}}
-	report.ContextHash = auditContextHash(p.Context)
-	report.Unresolved = []string{}
+	report := newAuditMultiReport(p)
 	if client.model != "gpt-6.2-sol" || client.reasoning != "xhigh" || client.maxOutput != auditMultiMaxOutput {
 		return report, errors.New("multi-pass pilot requires Sol xhigh with fixed output bounds")
 	}
@@ -196,36 +195,50 @@ func executeAuditMulti(ctx context.Context, client *modelClient, dir string, p a
 		if err = p.validate(pass.Result, ids, excerpts, final); err != nil {
 			return finish(err)
 		}
-		for _, f := range pass.Result.Findings {
-			// Preserve every validated earlier finding. The synthesis cannot erase it.
-			f.Evidence = append([]auditEvidence(nil), f.Evidence...)
-			for i := range f.Evidence {
-				ch, _ := p.chunk(f.Evidence[i].Path)
-				f.Evidence[i].Path = ch.Path
-			}
-			b, _ := json.Marshal(f)
-			duplicate := false
-			for _, old := range report.Findings {
-				x, _ := json.Marshal(old)
-				if string(x) == string(b) {
-					duplicate = true
-					break
-				}
-			}
-			if !duplicate {
-				report.Findings = append(report.Findings, f)
-			}
-		}
-		if final {
-			report.CrossFileCompleted = true
-			report.CrossFileSummary = pass.Result.Summary
-		} else {
-			report.CompletedSourcePasses++
+		appendAuditMultiResult(&report, p, pass.Result, index, final)
+		if !final {
 			results = append(results, pass.Result)
-		}
-		for _, note := range pass.Result.Unresolved {
-			report.Unresolved = append(report.Unresolved, fmt.Sprintf("Pass %d: %s", index+1, note))
 		}
 	}
 	return finish(nil)
+}
+
+func newAuditMultiReport(p auditMultiPlan) auditMultiReport {
+	planHash := auditMultiPlanHash(p)
+	report := auditMultiReport{Policy: p.Policy, SHA256: p.Inspection.SHA256, PlanHash: planHash, Model: "gpt-6.2-sol", Reasoning: "xhigh", State: "incomplete", DryRun: true, SourcePasses: len(p.Passes), Findings: []auditFinding{}, Usage: []modelUsage{}, Issues: p.Inspection.Issues, Limitations: []string{"Final cross-file analysis uses validated notes and selected original excerpts, not a simultaneous review of every source file.", "Opaque components remain unreviewed. This pilot does not publish security badges, approve releases, or edit listings."}}
+	report.ContextHash = auditContextHash(p.Context)
+	report.Unresolved = []string{}
+	return report
+}
+
+func appendAuditMultiResult(report *auditMultiReport, p auditMultiPlan, result auditMultiResult, index int, final bool) {
+	for _, f := range result.Findings {
+		// Preserve every validated earlier finding. The synthesis cannot erase it.
+		f.Evidence = append([]auditEvidence(nil), f.Evidence...)
+		for i := range f.Evidence {
+			ch, _ := p.chunk(f.Evidence[i].Path)
+			f.Evidence[i].Path = ch.Path
+		}
+		b, _ := json.Marshal(f)
+		duplicate := false
+		for _, old := range report.Findings {
+			x, _ := json.Marshal(old)
+			if string(x) == string(b) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			report.Findings = append(report.Findings, f)
+		}
+	}
+	if final {
+		report.CrossFileCompleted = true
+		report.CrossFileSummary = result.Summary
+	} else {
+		report.CompletedSourcePasses++
+	}
+	for _, note := range result.Unresolved {
+		report.Unresolved = append(report.Unresolved, fmt.Sprintf("Pass %d: %s", index+1, note))
+	}
 }
