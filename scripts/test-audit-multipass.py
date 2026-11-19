@@ -52,7 +52,10 @@ class MultiPilotTests(unittest.TestCase):
     def test_breeze_changed_tag_stops_before_any_model_call(self):
         self.check_service_export(False, breeze=True, changed=True)
 
-    def check_service_export(self, resume, breeze=False, changed=False):
+    def test_breeze_citation_recovery_uses_child_cache(self):
+        self.check_service_export(False, breeze=True, citation=True)
+
+    def check_service_export(self, resume, breeze=False, changed=False, citation=False):
         module = runpy.run_path(str(Path(__file__).with_name("run-audit-multipass.py")))
         run = module["main"]
         with tempfile.TemporaryDirectory() as temp:
@@ -60,6 +63,9 @@ class MultiPilotTests(unittest.TestCase):
             bundle, manifest = self.fixture(root, breeze)
             if resume:
                 manifest["resume_note_overflow"] = True
+                (bundle / "manifest.json").write_text(json.dumps(manifest))
+            if citation:
+                manifest["resume_citation_case"] = True
                 (bundle / "manifest.json").write_text(json.dumps(manifest))
             def path(value):
                 p = Path(value)
@@ -73,6 +79,9 @@ class MultiPilotTests(unittest.TestCase):
             marker.write_text("durable original attempt")
             if resume:
                 cache = cache / "flow-overflow-continuation-v1"
+                cache.mkdir()
+            if citation:
+                cache = cache / "citation-case-continuation-v1"
                 cache.mkdir()
             calls = []
             report = {"state": "incomplete", "source_passes": 2, "completed_source_passes": 2,
@@ -94,6 +103,7 @@ class MultiPilotTests(unittest.TestCase):
                 self.assertEqual("--recover-scenes" in args, not breeze)
                 self.assertEqual(args[args.index("--mod")+1], "1" if breeze else "19")
                 self.assertEqual("--resume-note-overflow" in args, resume)
+                self.assertEqual("--resume-citation-case" in args, citation)
                 if "--prepare-only" in args:
                     return subprocess.CompletedProcess(args, 0, '{"prepared":true,"model_calls":0}', '')
                 (cache / "report.json").write_text(json.dumps(report))

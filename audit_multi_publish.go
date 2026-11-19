@@ -53,8 +53,12 @@ func readCompletedMulti(dir string) (auditMultiReport, string, error) {
 	if err := auditReadJSON(path, &r); err != nil {
 		return r, "", err
 	}
-	if r.Error == auditMultiOverflowError {
-		path = filepath.Join(dir, auditMultiOverflowPolicy, "report.json")
+	if r.Error == auditMultiOverflowError || r.Error == auditMultiQuoteError {
+		policy := auditMultiOverflowPolicy
+		if r.Error == auditMultiQuoteError {
+			policy = auditMultiCasePolicy
+		}
+		path = filepath.Join(dir, policy, "report.json")
 		r = auditMultiReport{}
 		if err := auditReadJSON(path, &r); err != nil {
 			return r, "", err
@@ -146,10 +150,29 @@ func (a *app) completedMultiReview(ctx context.Context, hash string) (auditRepor
 		if final.PlanHash != v.hash() || final.InputHash != v.InputHash {
 			return out, false, errors.New("continuation final identity mismatch")
 		}
-	} else if saved.Continuation == "" {
+	} else if saved.Continuation == "" || saved.Continuation == auditMultiCasePolicy {
+		passDir := dir
+		var prefix []auditMultiPassReport
+		if saved.Continuation == auditMultiCasePolicy {
+			v, e := prepareAuditMultiCase(ctx, c, dir, p)
+			if e != nil {
+				return out, false, e
+			}
+			passDir = filepath.Join(dir, auditMultiCasePolicy)
+			var recorded auditMultiCaseContinuation
+			if e = auditReadJSON(filepath.Join(passDir, "validation.json"), &recorded); e != nil {
+				return out, false, e
+			}
+			if recorded.hash() != v.hash() {
+				return out, false, errors.New("citation derivation changed")
+			}
+			prefix = v.passes
+		}
 		for i, ids := range p.Passes {
 			var pass auditMultiPassReport
-			if err = auditReadJSON(filepath.Join(dir, fmt.Sprintf("pass-%02d.json", i+1)), &pass); err != nil {
+			if i < len(prefix) {
+				pass = prefix[i]
+			} else if err = auditReadJSON(filepath.Join(passDir, fmt.Sprintf("pass-%02d.json", i+1)), &pass); err != nil {
 				return out, false, err
 			}
 			body, _, e := c.request("audit_multi_source", auditMultiInstructions, p.sourceInput(ids), auditMultiSchema())
@@ -172,7 +195,7 @@ func (a *app) completedMultiReview(ctx context.Context, hash string) (auditRepor
 		if e != nil {
 			return out, false, e
 		}
-		if e = auditReadJSON(filepath.Join(dir, fmt.Sprintf("pass-%02d.json", len(p.Passes)+1)), &final); e != nil {
+		if e = auditReadJSON(filepath.Join(passDir, fmt.Sprintf("pass-%02d.json", len(p.Passes)+1)), &final); e != nil {
 			return out, false, e
 		}
 		if final.PlanHash != planHash || final.InputHash != auditHash(body) {

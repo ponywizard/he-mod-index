@@ -75,6 +75,10 @@ def verified_bundle(bundle):
         raise RuntimeError("Unexpected bundle files")
     if type(manifest.get("resume_note_overflow", False)) is not bool:
         raise RuntimeError("Invalid continuation mode")
+    if type(manifest.get("resume_citation_case", False)) is not bool:
+        raise RuntimeError("Invalid citation continuation mode")
+    if manifest.get("resume_citation_case") and (manifest.get("resume_note_overflow") or manifest.get("pilot") != "breeze-source-v1"):
+        raise RuntimeError("Unexpected citation continuation")
     if manifest.get("resume_note_overflow") and not pilot["recovery"]:
         raise RuntimeError("Unexpected source-pilot continuation")
     blobs = {}
@@ -145,7 +149,10 @@ def main():
                  "--bridge", "/srv/he-mod-index/audit-tools/modal-recovery.py",
                  "--gdre-zip", "/srv/he-mod-index/audit-tools/gdre.zip",
                  "--modal-env-file", "/etc/he-mod-index-modal.env"]
-    if manifest.get("resume_note_overflow"):
+    if manifest.get("resume_citation_case"):
+        arguments.append("--resume-citation-case")
+        print("Validating saved source passes and exact documentation quote correction; only unattempted passes may run. Original reports and attempts are preserved; the original $6.081920 plan allowance and shared $20 cap remain in force. No Modal jobs. Site remains online.", flush=True)
+    elif manifest.get("resume_note_overflow"):
         arguments.append("--resume-note-overflow")
         print("Validating both saved source passes; at most one new cross-file call. Original reports and attempts are preserved. Site remains online.", flush=True)
     else:
@@ -162,12 +169,16 @@ def main():
     cache = Path(env["DATA_DIR"]) / "audits/multipass-sol-xhigh-v1" / manifest["artifact_sha256"]
     if manifest.get("resume_note_overflow"):
         cache = cache / "flow-overflow-continuation-v1"
+    if manifest.get("resume_citation_case"):
+        cache = cache / "citation-case-continuation-v1"
     export = bundle / "results"
     export.mkdir(mode=0o700, exist_ok=True)
     os.chown(export, operator.pw_uid, operator.pw_gid)
     # Export reports with short finding/flow quotations; never export the source
     # snapshot, credentials, account records, database or full model inputs.
     report_names = ["report.json", "validation.json", "final.json"] if manifest.get("resume_note_overflow") else ["report.json", *[f"pass-{n:02d}.json" for n in range(1, 18)]]
+    if manifest.get("resume_citation_case"):
+        report_names.append("validation.json")
     for name in report_names:
         path = cache / name
         if path.exists():

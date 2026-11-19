@@ -669,6 +669,19 @@ artifacts. Preserve the cache and ledger together. Do not delete an attempt or
 edit a plan to force a retry. A crashed attempt without its result needs operator
 investigation; its reservation remains held.
 
+An explicit `--resume-citation-case --prepare-only` can diagnose a narrow source
+pass failure: a flow note capitalized the first ASCII letter of a Markdown prose
+quote. Recovery requires all remaining bytes to match exactly and uniquely on the
+same cited line. It never relocates citations or repairs findings, code, wording
+or punctuation. Every other citation, original request/attempt identity and
+settled charge is revalidated. Remove `--prepare-only` to continue only the
+unattempted passes. The original failed reports remain untouched; a separate
+`citation-case-continuation-v1/validation.json` records original hashes and every
+before/after quote. New calls reserve only the remaining plan inside the original
+allowance and shared $20 ledger. Publication independently rederives the correction
+from frozen source before accepting the continuation. Ordinary validation remains
+exact, and uncertain paid attempts are never repeated.
+
 The 12 KB flow-note target in the frozen prompt is advisory. The host validates
 all note citations and coverage, then enforces the actual serialized final
 request's 180 KB limit without dropping notes or excerpts. To continue a legacy

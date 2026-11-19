@@ -77,8 +77,18 @@ func auditMultiAttempt(path string, data any) error {
 }
 
 func executeAuditMulti(ctx context.Context, client *modelClient, dir string, p auditMultiPlan, steps int) (auditMultiReport, error) {
+	return executeAuditMultiWithPrefix(ctx, client, dir, p, steps, nil)
+}
+
+func executeAuditMultiWithPrefix(ctx context.Context, client *modelClient, dir string, p auditMultiPlan, steps int, prefix *auditMultiCaseContinuation) (auditMultiReport, error) {
 	planHash := auditMultiPlanHash(p)
 	report := newAuditMultiReport(p)
+	artifact, holdHash, reservation := p.Inspection.SHA256, planHash, p.ReservationMicros
+	if prefix != nil {
+		report.Continuation = auditMultiCasePolicy
+		artifact += ":" + auditMultiCasePolicy
+		holdHash, reservation = prefix.hash(), prefix.ReservationMicros
+	}
 	if client.model != "gpt-6.2-sol" || client.reasoning != "xhigh" || client.maxOutput != auditMultiMaxOutput {
 		return report, errors.New("multi-pass pilot requires Sol xhigh with fixed output bounds")
 	}
@@ -91,7 +101,7 @@ func executeAuditMulti(ctx context.Context, client *modelClient, dir string, p a
 	if auditMultiPlanHash(rebuilt) != planHash {
 		return report, errors.New("saved multi-pass plan differs from current validated contract")
 	}
-	id, err := reserveAuditMulti(ctx, client, p.Inspection.SHA256, planHash, p.ReservationMicros)
+	id, err := reserveAuditMulti(ctx, client, artifact, holdHash, reservation)
 	if err != nil {
 		return report, err
 	}
@@ -99,7 +109,7 @@ func executeAuditMulti(ctx context.Context, client *modelClient, dir string, p a
 	var saved auditMultiReport
 	terminalPath := filepath.Join(dir, "report.json")
 	if err = auditReadJSON(terminalPath, &saved); err == nil {
-		if saved.PlanHash != planHash || !saved.Terminal {
+		if saved.PlanHash != planHash || !saved.Terminal || saved.Continuation != report.Continuation {
 			return report, errors.New("invalid saved terminal report")
 		}
 		// Still revalidate all paid pass evidence below; never trust a cached verdict.
@@ -149,7 +159,12 @@ func executeAuditMulti(ctx context.Context, client *modelClient, dir string, p a
 		inputHash := auditHash(body)
 		base := filepath.Join(dir, fmt.Sprintf("pass-%02d", index+1))
 		var pass auditMultiPassReport
-		err = auditReadJSON(base+".json", &pass)
+		if prefix != nil && index < len(prefix.passes) {
+			pass = prefix.passes[index]
+			err = nil
+		} else {
+			err = auditReadJSON(base+".json", &pass)
+		}
 		if err == nil {
 			if pass.PlanHash != planHash || pass.InputHash != inputHash {
 				return finish(errors.New("saved pass identity mismatch"))
