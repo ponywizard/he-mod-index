@@ -80,7 +80,7 @@ function securityReview(m) {
 }
 function renderAuditCoverage(issues = []) {
   if (!issues.length) return '';
-  const labels = {limit:'Inspection limits', unsupported:'Opaque resources', opaque_buffer:'Unreviewed buffers', recovery_failed:'Recovery errors', encrypted:'Encrypted content'};
+  const labels = {limit:'Inspection limits', unsupported:'Opaque resources', opaque_buffer:'Unreviewed buffers', recovery_failed:'Recovery errors', encrypted:'Encrypted content', cross_file_scope:'Cross-file coverage'};
   const groups = new Map();
   for (const issue of issues) {
     const key = issue.code || 'other';
@@ -91,7 +91,7 @@ function renderAuditCoverage(issues = []) {
 }
 function renderAuditReports(data) {
   const status = auditStatus(data.summary);
-  return `<p>${esc(status.text)}</p><p class="muted">Automated static analysis, separate from human approval. Applies to the file hashes below as downloaded at the stated time; remote files can change.</p>${data.reports.map(r => `<section class="audit-artifact"><h4>${esc(r.version)} · ${link(r.url, 'Listed download')}</h4>${r.resolved_url && r.resolved_url !== r.url ? `<p>${link(r.resolved_url, 'Resolved package')}</p>` : ''}<p>${r.current_release ? r.fresh ? 'Current release · Download check current' : 'Current release · Needs a fresh or completed check' : 'Earlier release'}${r.checked_at ? ` · Downloaded ${esc(new Date(r.checked_at * 1000).toLocaleString())}` : ''}</p><p>${esc(r.summary || (r.state === 'running' ? 'Review running.' : 'Queued for review.'))}</p>${r.sha256 ? `<p class="audit-hash">SHA-256: <code>${esc(r.sha256)}</code></p>` : ''}${r.model && r.model_reviewed !== false ? `<p class="muted">${esc(r.model)} · ${esc(r.reasoning)}${r.reviewed_at ? ` · Reviewed ${esc(new Date(r.reviewed_at * 1000).toLocaleString())}` : ''}</p><p>Coverage: ${r.complete ? 'Supplied source reviewed; assets are hashed, not executed or decoded by the model.' : 'Incomplete. Some content or behavior could not be assessed.'}</p>` : ''}${renderAuditCoverage(r.issues)}${(r.findings || []).map(f => `<details class="audit-finding"><summary>${esc(f.severity)} · ${esc(f.title)}</summary><p>${esc(f.detail)}</p>${f.evidence.map(e => `<p><code>${esc(e.path)}:${e.line}</code></p><pre>${esc(e.quote)}</pre>`).join('')}</details>`).join('')}${r.scope ? `<p class="muted">${esc(r.scope)}</p>` : ''}</section>`).join('') || '<p>No reports yet.</p>'}`;
+  return `<p>${esc(status.text)}</p><p class="muted">Automated static analysis, separate from human approval. Applies to the file hashes below as downloaded at the stated time; remote files can change.</p>${data.reports.map(r => `<section class="audit-artifact"><h4>${esc(r.version)} · ${link(r.url, 'Listed download')}</h4>${r.resolved_url && r.resolved_url !== r.url ? `<p>${link(r.resolved_url, 'Resolved package')}</p>` : ''}<p>${r.current_release ? r.fresh ? 'Current release · Download check current' : 'Current release · Needs a fresh or completed check' : 'Earlier release'}${r.checked_at ? ` · Downloaded ${esc(new Date(r.checked_at * 1000).toLocaleString())}` : ''}</p><p>${esc(r.summary || (r.state === 'running' ? 'Review running.' : 'Queued for review.'))}</p>${r.sha256 ? `<p class="audit-hash">SHA-256: <code>${esc(r.sha256)}</code></p>` : ''}${r.model && r.model_reviewed !== false ? `<p class="muted">${esc(r.model)} · ${esc(r.reasoning)}${r.reviewed_at ? ` · Reviewed ${esc(new Date(r.reviewed_at * 1000).toLocaleString())}` : ''}</p><p>Coverage: ${r.complete ? 'Supplied source reviewed; assets are hashed, not executed or decoded by the model.' : 'Incomplete. Some content or behavior could not be assessed.'}</p>` : ''}${r.multi_pass ? `<p>${esc(r.multi_pass.source_passes)} source passes + cross-file synthesis</p>${r.multi_pass.open_questions?.length ? `<details class="audit-questions"><summary>Open questions</summary><ul>${r.multi_pass.open_questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></details>` : ''}` : ''}${renderAuditCoverage(r.issues)}${(r.findings || []).map(f => `<details class="audit-finding"><summary>${esc(f.severity)}${f.category ? ` · ${esc(f.category.replaceAll('_', ' '))}` : ''} · ${esc(f.title)}</summary><p>${esc(f.detail)}</p>${f.evidence.map(e => `<p><code>${esc(e.path)}:${e.line}</code></p><pre>${esc(e.quote)}</pre>`).join('')}</details>`).join('')}${r.scope ? `<p class="muted">${esc(r.scope)}</p>` : ''}</section>`).join('') || '<p>No reports yet.</p>'}`;
 }
 
 function wireSecurityReview(m) {
@@ -104,7 +104,18 @@ function wireSecurityReview(m) {
       const data = await api(`/api/mods/${m.id}/security-review`);
       if (!content.isConnected) return;
       disclosure.querySelector('summary > span').textContent = auditStatus(data.summary).icon;
-      content.innerHTML = renderAuditReports(data);
+      content.innerHTML = `<div class="actions"><button type="button" data-audit-copy>Copy for coding agent</button><a href="/api/mods/${m.id}/security-review.txt" download>Download report</a></div>` + renderAuditReports(data);
+      content.querySelector('[data-audit-copy]').addEventListener('click', async event => {
+        const button = event.currentTarget; button.disabled = true;
+        try {
+          if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable. Use Download report to save the text.');
+          const response = await fetch(`/api/mods/${m.id}/security-review.txt`, {credentials:'same-origin'});
+          if (!response.ok) throw new Error('Could not load the report.');
+          await navigator.clipboard.writeText(await response.text());
+          notice('Report copied.', true);
+        } catch (error) {notice(error.message);}
+        finally {button.disabled = false;}
+      });
       if (location.hash === '#security-review') disclosure.scrollIntoView({block:'start'});
       if (session.user?.role === 'admin') {
         const proposals = await api(`/api/admin/mods/${m.id}/audit-editorial`);

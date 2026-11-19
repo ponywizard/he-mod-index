@@ -74,6 +74,14 @@
   transfer each dispatched reservation atomically, and never refund uncertain
   calls. Resume only unattempted passes. Summary-based cross-file review does not
   establish complete coverage or authorize green badges or editorial changes.
+  `audit process` may publish completed multi-pass evidence after revalidating
+  every paid pass and checking the current download's exact bytes. Preserve
+  incomplete coverage, source citations, human approval and operator edits.
+  For proven uncharged size-limit rejections it may run one new multi-pass call
+  per invocation, with at most $4 reserved per plan inside the shared $20 cap.
+  Continue only unattempted passes; failed or uncertain paid work stays held.
+  Public text exports contain the same current-release evidence as the UI and
+  exclude private context, account identifiers and billing records.
 - Modal recovery is worker/CLI preprocessing. Only bounded scene bytes from the
   isolated inspector enter a network-blocked VM; credentials and the site database
   stay outside. Preserve original/recovered/projected hashes, retain opaque-content

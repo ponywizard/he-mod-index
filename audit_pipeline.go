@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -92,10 +93,12 @@ func auditHasURL(c auditContext, j auditJob) bool {
 }
 
 type auditPipelineDeps struct {
-	Resolve func(context.Context, string) (string, error)
-	Fetch   func(context.Context, string) ([]byte, error)
-	Inspect func(context.Context, string) (auditInspection, error)
-	Review  func(context.Context, auditInspection, auditContext) (auditReport, error)
+	MultiStep    func(context.Context, string, auditContext) (auditMultiReport, error)
+	CachedReview func(context.Context, string) (auditReport, bool, error)
+	Resolve      func(context.Context, string) (string, error)
+	Fetch        func(context.Context, string) ([]byte, error)
+	Inspect      func(context.Context, string) (auditInspection, error)
+	Review       func(context.Context, auditInspection, auditContext) (auditReport, error)
 }
 
 // Landing pages are not source packages. Never pay a model to audit a host's
@@ -155,6 +158,24 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	if !auditPackageSupported(b, resolved) {
 		return fail("Download needs a direct package or source link (PCK, ZIP, GDScript or Python). Webpages and media previews cannot be reviewed as code.")
 	}
+	if deps.CachedReview != nil {
+		cached, found, e := deps.CachedReview(ctx, hash)
+		if e != nil {
+			return fail("Completed multi-pass evidence failed validation; no new model request was made.")
+		}
+		if found {
+			if cached.SHA256 != hash || cached.Policy != auditMultiPolicy || cached.MultiPass == nil || cached.ValidationVersion != auditValidationVersion {
+				return fail("Multi-pass report identity mismatch.")
+			}
+			latest, e := a.auditListingContext(ctx, j.ModID)
+			if e != nil || !auditHasURL(latest, j) {
+				return fail("Release changed before report publication.")
+			}
+			latest.ArtifactURL = j.URL
+			cached.MetadataCurrent = cached.ContextSHA256 == auditContextHash(latest)
+			return a.storeAuditJobReport(ctx, j, cached, resolved, hash, checked)
+		}
+	}
 	temp, err := os.MkdirTemp("", "he-pipeline-")
 	if err != nil {
 		return fail("Could not prepare isolated inspection.")
@@ -193,6 +214,38 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	if r.SHA256 != hash || r.Model != "gpt-6.2-sol" || r.Reasoning != "xhigh" {
 		return fail("Review identity did not match the downloaded artifact.")
 	}
+	if auditPreflightIncomplete(r) && deps.MultiStep != nil {
+		// Only proven uncharged size rejections may start a new multi-pass
+		// plan. Paid/uncertain single-pass attempts never enter this path.
+		progress, e := deps.MultiStep(ctx, file, c)
+		if e != nil {
+			return fail("Multi-pass review could not complete within its limits or failed validation. Existing attempts are retained.")
+		}
+		if progress.SHA256 != hash || progress.Policy != auditMultiPolicy {
+			return fail("Multi-pass progress identity mismatch.")
+		}
+		if progress.CrossFileCompleted && progress.Terminal {
+			if deps.CachedReview == nil {
+				return fail("Multi-pass evidence validator is unavailable.")
+			}
+			verified, found, e := deps.CachedReview(ctx, hash)
+			if e != nil || !found || verified.SHA256 != hash || verified.MultiPass == nil {
+				return fail("Completed multi-pass evidence failed validation.")
+			}
+			latest, e := a.auditListingContext(ctx, j.ModID)
+			if e != nil || !auditHasURL(latest, j) {
+				return fail("Release changed before report publication.")
+			}
+			latest.ArtifactURL = j.URL
+			verified.MetadataCurrent = verified.ContextSHA256 == auditContextHash(latest)
+			return a.storeAuditJobReport(ctx, j, verified, resolved, hash, checked)
+		}
+		if progress.Terminal {
+			return fail("Multi-pass review stopped without a complete cross-file pass; no automatic retry.")
+		}
+		_, e = a.db.ExecContext(ctx, "UPDATE audit_jobs SET state='pending',report_json='',error='',next_check_at=0 WHERE id=? AND sha256=?", j.ID, hash)
+		return e
+	}
 	// Recheck the saved result against exact evidence, even on a cache hit.
 	verified, err := revalidateAudit(in, r, r.Result)
 	if localIncomplete {
@@ -204,6 +257,10 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 		return fail("Saved review failed evidence validation.")
 	}
 	verified.MetadataCurrent = r.ContextSHA256 == auditContextHash(c)
+	return a.storeAuditJobReport(ctx, j, verified, resolved, hash, checked)
+}
+
+func (a *app) storeAuditJobReport(ctx context.Context, j auditJob, verified auditReport, resolved, hash string, checked int64) error {
 	verified.ResolvedURL = resolved
 	encoded, err := json.Marshal(verified)
 	if err != nil {
@@ -216,7 +273,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 }
 
 func (a *app) applyAuditMetadata(ctx context.Context, j auditJob, r auditReport) error {
-	if r.State != "no_findings" || len(r.Issues) != 0 || r.Result == nil || r.MetadataError != "" || !r.MetadataCurrent || len(r.Context.Listing.Downloads) != 1 {
+	if r.MultiPass != nil || r.State != "no_findings" || len(r.Issues) != 0 || r.Result == nil || r.MetadataError != "" || !r.MetadataCurrent || len(r.Context.Listing.Downloads) != 1 {
 		return nil
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -434,7 +491,26 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	if err = a.queueRecoverableAuditReports(ctx, cache); err != nil {
 		return err
 	}
-	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload}
+	if err = a.queueCompletedMultiReviews(ctx); err != nil {
+		return err
+	}
+	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload, CachedReview: a.completedMultiReview}
+	deps.MultiStep = func(ctx context.Context, file string, current auditContext) (auditMultiReport, error) {
+		args := []string{"--file", file, "--mod", fmt.Sprint(current.ModID), "--url", current.ArtifactURL, "--budget", fmt.Sprintf("%.6f", *budget), "--allowance", "4", "--steps", "1"}
+		if *gdre != "" {
+			args = append(args, "--recover-scenes", "--python", *python, "--bridge", *bridge, "--gdre-zip", *gdre, "--modal-env-file", *modalEnv)
+		}
+		var output bytes.Buffer
+		err := runAuditMulti(ctx, args, &output)
+		var progress auditMultiReport
+		if err != nil {
+			return progress, err
+		}
+		if err = json.Unmarshal(output.Bytes(), &progress); err != nil {
+			return progress, err
+		}
+		return progress, nil
+	}
 	deps.Inspect = func(ctx context.Context, file string) (auditInspection, error) {
 		// Once paid, freeze the inspection/recovery evidence as well as the bytes.
 		b, err := auditReadFile(file, auditMaxPackage)

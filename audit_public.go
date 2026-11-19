@@ -21,25 +21,26 @@ type auditPublicSummary struct {
 }
 
 type auditPublicReport struct {
-	Version       string         `json:"version"`
-	Revision      int64          `json:"revision"`
-	URL           string         `json:"url"`
-	ResolvedURL   string         `json:"resolved_url,omitempty"`
-	Current       bool           `json:"current_release"`
-	Fresh         bool           `json:"fresh"`
-	SHA256        string         `json:"sha256"`
-	CheckedAt     int64          `json:"checked_at"`
-	ReviewedAt    int64          `json:"reviewed_at"`
-	State         string         `json:"state"`
-	Complete      bool           `json:"complete"`
-	Summary       string         `json:"summary"`
-	Scope         string         `json:"scope"`
-	Model         string         `json:"model"`
-	Reasoning     string         `json:"reasoning"`
-	Findings      []auditFinding `json:"findings"`
-	Issues        []auditIssue   `json:"issues"`
-	Status        string         `json:"status"`
-	ModelReviewed bool           `json:"model_reviewed"`
+	MultiPass     *auditMultiCoverage `json:"multi_pass,omitempty"`
+	Version       string              `json:"version"`
+	Revision      int64               `json:"revision"`
+	URL           string              `json:"url"`
+	ResolvedURL   string              `json:"resolved_url,omitempty"`
+	Current       bool                `json:"current_release"`
+	Fresh         bool                `json:"fresh"`
+	SHA256        string              `json:"sha256"`
+	CheckedAt     int64               `json:"checked_at"`
+	ReviewedAt    int64               `json:"reviewed_at"`
+	State         string              `json:"state"`
+	Complete      bool                `json:"complete"`
+	Summary       string              `json:"summary"`
+	Scope         string              `json:"scope"`
+	Model         string              `json:"model"`
+	Reasoning     string              `json:"reasoning"`
+	Findings      []auditFinding      `json:"findings"`
+	Issues        []auditIssue        `json:"issues"`
+	Status        string              `json:"status"`
+	ModelReviewed bool                `json:"model_reviewed"`
 }
 
 func auditJobCurrent(m mod, j auditJob) bool {
@@ -80,7 +81,8 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	if validURL(r.ResolvedURL) {
 		p.ResolvedURL = r.ResolvedURL
 	}
-	p.Complete = len(r.Issues) == 0 && (r.State == "findings" || r.State == "no_findings")
+	p.MultiPass = r.MultiPass
+	p.Complete = r.MultiPass == nil && len(r.Issues) == 0 && (r.State == "findings" || r.State == "no_findings")
 	p.Status = "reviewed"
 	p.ModelReviewed = r.Result != nil
 	if !p.ModelReviewed {
@@ -291,7 +293,7 @@ func (a *app) getAuditEditorial(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		var report auditReport
-		if json.Unmarshal([]byte(j.ReportJSON), &report) == nil && report.Result != nil {
+		if json.Unmarshal([]byte(j.ReportJSON), &report) == nil && report.Result != nil && report.MultiPass == nil {
 			state := j.MetadataState
 			if report.MetadataError != "" {
 				state = "invalid editorial proposal; listing unchanged"

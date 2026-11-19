@@ -692,6 +692,24 @@ pilot remains `incomplete`, while findings remain visible. Nothing is published,
 approved or edited. The terminal report includes findings, unresolved questions,
 cross-file summary, coverage limits and individual usage records.
 
+The production `audit process` worker can reuse a completed multi-pass report.
+It queues the download for a fresh byte check, validates the frozen plan and every
+source/final response against its exact evidence and shared usage records, then
+publishes findings through the normal release-bound audit UI. This makes no new
+model calls. A changed file hash cannot inherit the earlier report. Multi-pass
+coverage remains incomplete, and publication changes neither human approval nor
+listing copy. When the ordinary review stops at a proven uncharged size limit,
+the worker can also start a bounded multi-pass plan: at most $4 reserved within
+the shared $20 cap, and one new model call per worker invocation. Unfinished
+plans return to the queue; the next invocation checks the download bytes again
+and resumes only unattempted work. Paid single-pass failures are not retried by
+this mechanism. Oversized plans, exhausted budgets and failed/uncertain attempts
+remain incomplete or held. The CLI remains available for controlled pilots.
+The UI offers **Copy for coding agent** and a text download of current-release
+reports, including severity, stated conditions, citations and remaining coverage
+questions. The text export is also available at
+`/api/mods/{id}/security-review.txt`; stale checks are labelled explicitly.
+
 Optional `--recover-scenes` uses the existing Modal controller, conversion cache,
 durable attempts and $15 monthly ledger. Supply `--python`, `--bridge`,
 `--gdre-zip` and `--modal-env-file`, or the production `AUDIT_*` environment

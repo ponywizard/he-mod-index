@@ -50,6 +50,7 @@ const mods = [
 ].map(m => ({user_id: 1, revision: 1, version: '1.2.0', game_version: '0.3.0-maredev', created_at: timestamp, updated_at: timestamp + m.id, approval: 'none', upvotes: 0, downvotes: 0, my_vote: 0, downloads: [{filename: 'mod.pck', url: 'https://example.org/mod.pck'}], image_url: m.thumbnail_url ? '/uploads/test.jpg' : '', ...m}));
 for (const m of mods) m.security_review = {state: ['no_findings', 'findings', 'incomplete', 'red_flag'][m.id - 1], complete: m.id === 1, total: 1, reviewed: 1};
 const auditFixture = {summary: {state: 'findings', complete: false}, reports: [{version:'1.2.0', url:'https://example.org/mod.pck', current_release:true, fresh:true, sha256:'a'.repeat(64), checked_at:timestamp, reviewed_at:timestamp, model:'gpt-6.2-sol', reasoning:'xhigh', state:'findings', complete:false, summary:'A suspicious call.', scope:'Static review only.', issues:[{path:'native.dll',detail:'Opaque content remains.'}], findings:[{severity:'high',title:'Example finding',detail:'<img src=x onerror="window.unsafe=true">',evidence:[{path:'main.gd',line:2,quote:'<script>window.unsafe=true</script>'}]}]}]};
+auditFixture.reports[0].multi_pass = {source_passes:2,cross_file_completed:true,open_questions:['<img src=x onerror="window.unsafe=true"> Check host validation.']};
 const gallery = [1, 2, 3].map(n => ({image_url: `/uploads/gallery-${n}.jpg`, thumbnail_url: `/uploads/gallery-${n}-thumb.jpg`, source_url: `https://desuarchive.org/mlp/thread/40000000/#4000000${n}`, version: `${n}.0`, description: n === 1 ? '<img src=x onerror="window.unsafe=true"> Source image' : `Screenshot for version ${n}.0`, posted_at: timestamp + n}));
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGpcAAAAASUVORK5CYII=', 'base64');
 const files = new Map(['index.html', 'app.js', 'editor.js', 'style.css', 'default-mod.png'].map(name => [name, fs.readFileSync(path.join(root, 'web', name))]));
@@ -100,6 +101,7 @@ async function screenshot(name) {
     }
     else if (url.pathname === '/api/admin/imports') body = Buffer.from(JSON.stringify(pendingImport ? [importFixture] : []));
     else if (url.pathname === '/api/admin/imports/10') {publishedImport = JSON.parse(request.request.postData); pendingImport = false; body = Buffer.from('{"id":1,"warning":""}');}
+    else if (/^\/api\/mods\/\d+\/security-review\.txt$/.test(url.pathname)) {body = Buffer.from("Agent Security Review: fixture\nSHA-256: exact-byte-fixture\nmain.gd:2"); type = "text/plain";}
     else if (/^\/api\/mods\/\d+\/security-review$/.test(url.pathname)) body = Buffer.from(JSON.stringify(auditFixture));
     else if (/^\/api\/admin\/mods\/\d+\/audit-editorial$/.test(url.pathname)) body = Buffer.from('[]');
     else if (/^\/api\/mods\/\d+\/images$/.test(url.pathname)) body = Buffer.from(JSON.stringify(url.pathname.includes('/1/') ? gallery : url.pathname.includes('/3/') ? [gallery[0]] : []));
@@ -150,6 +152,13 @@ async function screenshot(name) {
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).text"), /no model review/);
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'needs_download'}).text"), /direct package/);
   assert.equal(await evaluate("renderAuditReports({summary:{state:'incomplete',progress:'inspection_limit'},reports:[{version:'1',url:'https://example.org/mod.pck',state:'incomplete',model_reviewed:false,model:'gpt-6.2-sol',reviewed_at:0,issues:[],findings:[]}]}).includes('gpt-6.2-sol')"), false);
+  assert.equal(await evaluate("document.querySelector('.audit-questions').open"), false);
+  assert.match(await evaluate("document.querySelector('.audit-questions').textContent"), /Check host validation/);
+  assert.equal(await evaluate("document.querySelector('.audit-questions img')"), null);
+  assert.match(await evaluate("document.querySelector('a[download][href$=\"security-review.txt\"]').getAttribute('href')"), /security-review\.txt$/);
+  await evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async text => {window.copiedAudit=text;}}}); document.querySelector('[data-audit-copy]').click();");
+  await until("Boolean(window.copiedAudit)");
+  assert.match(await evaluate("window.copiedAudit"), /SHA-256: exact-byte-fixture/);
   await screenshot('security-review.png');
   await evaluate("document.querySelector('nav a[href=\"/\"]').click()");
   await until("document.querySelectorAll('[data-index-mod]').length === 4");

@@ -114,6 +114,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /api/mods/{id}", a.handle(a.getMod))
 	m.HandleFunc("GET /api/mods/{id}/history", a.handle(a.getModHistory))
 	m.HandleFunc("GET /api/mods/{id}/security-review", a.handle(a.getSecurityReview))
+	m.HandleFunc("GET /api/mods/{id}/security-review.txt", a.handle(a.getSecurityReviewText))
 	m.HandleFunc("GET /api/admin/mods/{id}/audit-editorial", a.handle(a.getAuditEditorial))
 	m.HandleFunc("POST /api/admin/mods/{id}/security-review", a.handle(a.recheckAudit))
 	m.HandleFunc("GET /api/mods/{id}/images", a.handle(a.getModImages))
