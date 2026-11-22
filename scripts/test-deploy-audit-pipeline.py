@@ -13,6 +13,30 @@ import unittest
 from unittest import mock
 
 
+class AuditPackagesTest(unittest.TestCase):
+    def setUp(self):
+        self.ensure = runpy.run_path(str(Path(__file__).with_name("deploy-audit-pipeline.py")))["ensure_audit_packages"]
+
+    def test_configured_dependencies_do_not_invoke_apt(self):
+        states = "apparmor-profiles\tok\tinstalled\nbubblewrap\tok\tinstalled\npython3-venv\tok\tinstalled\n"
+        install = mock.Mock()
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, states)), \
+                mock.patch.dict(self.ensure.__globals__, {"run": install}):
+            self.ensure()
+        install.assert_not_called()
+
+    def test_missing_and_unconfigured_dependencies_are_installed(self):
+        states = "bubblewrap\tok\tinstalled\npython3-venv\tok\thalf-configured\n"
+        install = mock.Mock()
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, states)), \
+                mock.patch.dict(self.ensure.__globals__, {"run": install}):
+            self.ensure()
+        self.assertEqual(install.call_args_list, [
+            mock.call("apt-get", "update", timeout=300),
+            mock.call("apt-get", "install", "-y", "apparmor-profiles", "python3-venv", timeout=600, env=mock.ANY),
+        ])
+
+
 class BubblewrapProfileTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

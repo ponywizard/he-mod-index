@@ -22,6 +22,21 @@ def run(*args, **options):
     return subprocess.run(list(args), check=True, text=True, capture_output=True, **options)
 
 
+def ensure_audit_packages():
+    packages = ("bubblewrap", "apparmor-profiles", "python3-venv")
+    # dpkg-query returns 1 for an unknown package and may still list the others.
+    query = subprocess.run(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Eflag}\t${db:Status-Status}\n", *packages],
+                           text=True, capture_output=True)
+    if query.returncode not in (0, 1):
+        query.check_returncode()
+    installed = set(query.stdout.splitlines())
+    needed = [name for name in packages if name + "\tok\tinstalled" not in installed]
+    if needed:
+        run("apt-get", "update", timeout=300)
+        run("apt-get", "install", "-y", *needed, timeout=600,
+            env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+
+
 def atomic_copy(source, target, mode=0o644, uid=0, gid=0):
     fd, name = tempfile.mkstemp(dir=target.parent, prefix=".audit-install-")
     os.close(fd)
@@ -159,10 +174,8 @@ def main():
     tools = app / "audit-tools"
     tools.mkdir(mode=0o755, exist_ok=True)
     # All dependency installation and isolation checks precede site downtime.
-    print("Installing audit dependencies and checking isolation; site remains online.", flush=True)
-    run("apt-get", "update", timeout=300)
-    run("apt-get", "install", "-y", "bubblewrap", "apparmor-profiles", "python3-venv", timeout=600,
-        env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+    print("Checking audit dependencies and worker isolation before deployment.", flush=True)
+    ensure_audit_packages()
     enable_bwrap_profile()
     if not (tools / "venv/bin/python").exists():
         run("python3", "-m", "venv", str(tools / "venv"))
