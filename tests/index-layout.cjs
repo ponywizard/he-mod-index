@@ -60,6 +60,8 @@ let session;
 let catalog = mods;
 let fixtureUser = {id: 1, username: 'owner', role: 'user'};
 let pendingImport = true;
+const patchMatch = {patch: {id: 2, name: 'Lighter hair', package: 'hair', version: '1.1'}, base: {id: 1, name: 'NPC', package: 'npc', version: '1.0'}, state: 'pending', etag: 'initial-patch'};
+let patchDecision;
 let publishedImport = null;
 let updateSetting = {enabled: false, has_source: true, paused: false, reason: 'Thread updates require manual review.', etag: 'initial-setting'};
 let savedUpdateSetting = null;
@@ -93,6 +95,14 @@ async function screenshot(name) {
     else if (url.pathname === '/api/session') body = Buffer.from(JSON.stringify({user: fixtureUser, csrf: 'test'}));
     else if (url.pathname === '/api/site') body = Buffer.from(JSON.stringify({current_thread: 'https://boards.4chan.org/mlp/thread/43715264'}));
     else if (url.pathname === '/api/admin/users') body = Buffer.from(JSON.stringify([{...fixtureUser, created_at: timestamp, mods: mods.length, votes: 0}]));
+    else if (url.pathname === '/api/admin/patch-links') {
+      if (request.request.method === 'PUT') {
+        patchDecision = JSON.parse(request.request.postData);
+        patchMatch.state = patchDecision.state;
+        mods[0].patch_links = [{id: 2, name: 'Lighter hair', version: '1.1', relation: 'available_patch'}];
+      }
+      body = Buffer.from(JSON.stringify([patchMatch]));
+    }
     else if (url.pathname === '/api/admin/import-errors') body = Buffer.from('[]');
     else if (/^\/api\/admin\/mods\/\d+\/thread-updates$/.test(url.pathname)) {
       if (request.request.method === 'PUT') {
@@ -264,6 +274,9 @@ async function screenshot(name) {
   await call('Page.navigate', {url: 'http://he-mod-index.test/admin'}, session);
   await until("Boolean(document.querySelector('[data-import-publish]'))");
   assert.equal(await evaluate('window.unsafe'), undefined);
+  await evaluate("document.querySelector('[data-patch-decision=confirmed]').click()");
+  await until("Boolean(document.querySelector('details [data-patch]'))");
+  assert.deepEqual(patchDecision, {patch_id: 2, base_id: 1, state: 'confirmed', etag: 'initial-patch'});
   assert.equal(await evaluate("document.querySelector('[data-import-publish]').textContent"), 'Create listing');
   assert.equal(await evaluate("document.querySelector('[data-import-history]').hidden"), true);
   assert.equal(await evaluate("document.querySelector('[data-import]').textContent.includes('Publish unreviewed')"), false);
@@ -305,6 +318,7 @@ async function screenshot(name) {
   await evaluate("navigate('/mod/1')");
   await until("Boolean(document.querySelector('#thread-updates-form'))");
   assert.equal(await evaluate("document.querySelector('#thread-updates-form [name=enabled]').checked"), false);
+  assert(await evaluate("Array.from(document.querySelectorAll('a[href=\"/mod/2\"]')).some(a => a.parentElement.textContent.includes('Available patch Lighter hair · 1.1'))"));
   await evaluate("document.querySelector('#thread-updates-form [name=enabled]').checked = true; document.querySelector('#thread-updates-form button').click()");
   await until("document.querySelector('[data-thread-updates] [role=status]').textContent.includes('next poll')");
   assert.deepEqual(savedUpdateSetting, {enabled: true, etag: 'initial-setting'});

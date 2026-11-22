@@ -246,6 +246,7 @@ func (a *app) completedMultiReview(ctx context.Context, hash string) (auditRepor
 		questions[i] = publicMultiText(p, q)
 	}
 	out = auditReport{Policy: auditMultiPolicy, SHA256: hash, Model: "gpt-6.2-sol", Reasoning: "xhigh", State: state, CreatedAt: at, Context: p.Context, ContextSHA256: auditContextHash(p.Context), Cached: true, ValidationVersion: auditValidationVersion, Issues: issues, MetadataError: "Multi-pass review has no editorial proposal", Scope: "Static multi-pass source review. Exact downloaded bytes are SHA-256 checked by the index. The final cross-file pass uses validated notes and cited excerpts. Opaque content remains unreviewed; no runtime testing or safety guarantee.", Result: &auditModelResult{Conclusion: state, Summary: publicMultiText(p, combined.CrossFileSummary), Findings: combined.Findings}, MultiPass: &auditMultiCoverage{SourcePasses: len(p.Passes), CrossFileCompleted: true, OpenQuestions: questions}}
+	out.patchManifest = inspectedPatchManifest(p.Inspection)
 	return out, true, nil
 }
 

@@ -192,6 +192,9 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	if in.SHA256 != hash || validateAuditInspection(in) != nil {
 		return fail("Inspection did not match the downloaded artifact.")
 	}
+	if err = a.savePatchManifest(ctx, j, hash, resolved, inspectedPatchManifest(in)); err != nil {
+		return err
+	}
 	// Take current edits/history immediately before the model request. Never pay
 	// for a release already removed or superseded while downloading/inspecting.
 	latest, readErr := a.auditListingContext(ctx, j.ModID)
@@ -263,6 +266,11 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 func (a *app) storeAuditJobReport(ctx context.Context, j auditJob, verified auditReport, resolved, hash string, checked int64) error {
 	verified.ResolvedURL = resolved
 	verified = scopeAuditReleaseSource(verified, j.URL, resolved)
+	if verified.MultiPass != nil {
+		if err := a.savePatchManifest(ctx, j, hash, resolved, verified.patchManifest); err != nil {
+			return err
+		}
+	}
 	encoded, err := json.Marshal(verified)
 	if err != nil {
 		return err

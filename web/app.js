@@ -346,11 +346,14 @@ function wireGallery(images, name) {
     document.removeEventListener('visibilitychange', onVisibility);
   };
 }
+function patchLinks(links = []) {
+  return links.map(item => `<p><strong>${item.relation === 'requires' ? 'Requires' : 'Available patch'}</strong> <a href="/mod/${item.id}" data-nav>${esc(item.name)} · ${esc(item.version)}</a></p>`).join('');
+}
 async function detailPage(id, current) {
   const [m, releases, images, updates] = await Promise.all([api(`/api/mods/${id}`), api(`/api/mods/${id}/history`), api(`/api/mods/${id}/images`), session.user?.role === 'admin' ? api(`/api/admin/mods/${id}/thread-updates`) : null]); if (current !== routeVersion) return;
   const u = session.user, owner = u && (m.user_id === u.id || u.role === 'admin');
   document.title = `${m.name} — Home: Equestria mods`;
-  view.innerHTML = `<section class="panel"><div class="detail-header"><h2>${esc(m.name)}${badge(m)}</h2><span>${esc(m.version)}</span></div><p class="detail-meta">${esc(m.author)} · Added ${date(m.created_at)} · Updated ${date(m.updated_at)}${m.game_version ? ` · Home: Equestria ${esc(m.game_version)}` : ''}</p><p>${esc(m.short_description)}</p><div class="actions">${m.repository_url ? link(m.repository_url, 'Repository') : ''}${m.source_url ? link(m.source_url, 'Source post') : ''}${votes(m)}${owner ? `<a href="/mod/${m.id}/edit" data-nav>Edit</a><button class="link-button danger" data-delete-mod="${m.id}">Remove</button>` : ''}</div><h3 class="section-title">Downloads</h3><ul class="downloads">${m.downloads.map(d => `<li>${link(d.url, d.filename)}</li>`).join('')}</ul>${m.description ? `<div class="description">${esc(m.description)}</div>` : ''}${releaseHistory(releases)}${securityReview(m)}${m.approval !== 'none' ? `<p class="muted">${m.approval === 'current' ? 'Approved' : 'Earlier release approved'} by ${esc(m.approved_by)} · ${date(m.approved_at)}</p>` : ''}${u?.role === 'reviewer' ? `<div class="actions"><button data-approve="true" data-revision="${m.revision}" data-id="${m.id}">Approve this release</button>${m.approval !== 'none' ? `<button data-approve="false" data-revision="${m.revision}" data-id="${m.id}">Clear check</button>` : ''}</div>` : ''}${modGallery(images, m.name)}</section>`;
+  view.innerHTML = `<section class="panel"><div class="detail-header"><h2>${esc(m.name)}${badge(m)}</h2><span>${esc(m.version)}</span></div><p class="detail-meta">${esc(m.author)} · Added ${date(m.created_at)} · Updated ${date(m.updated_at)}${m.game_version ? ` · Home: Equestria ${esc(m.game_version)}` : ''}</p><p>${esc(m.short_description)}</p><div class="actions">${m.repository_url ? link(m.repository_url, 'Repository') : ''}${m.source_url ? link(m.source_url, 'Source post') : ''}${votes(m)}${owner ? `<a href="/mod/${m.id}/edit" data-nav>Edit</a><button class="link-button danger" data-delete-mod="${m.id}">Remove</button>` : ''}</div><h3 class="section-title">Downloads</h3>${patchLinks(m.patch_links)}<ul class="downloads">${m.downloads.map(d => `<li>${link(d.url, d.filename)}</li>`).join('')}</ul>${m.description ? `<div class="description">${esc(m.description)}</div>` : ''}${releaseHistory(releases)}${securityReview(m)}${m.approval !== 'none' ? `<p class="muted">${m.approval === 'current' ? 'Approved' : 'Earlier release approved'} by ${esc(m.approved_by)} · ${date(m.approved_at)}</p>` : ''}${u?.role === 'reviewer' ? `<div class="actions"><button data-approve="true" data-revision="${m.revision}" data-id="${m.id}">Approve this release</button>${m.approval !== 'none' ? `<button data-approve="false" data-revision="${m.revision}" data-id="${m.id}">Clear check</button>` : ''}</div>` : ''}${modGallery(images, m.name)}</section>`;
   wireGallery(images, m.name);
   wireSecurityReview(m);
   if (updates) {
@@ -419,13 +422,28 @@ function importCard(c, allMods) {
     <p class="muted" data-import-help hidden>Add to history keeps the current release and cover. Update listing replaces release details.</p>
   </section>`;
 }
+function patchReview(matches) {
+  if (!matches.length) return '';
+  function card(m) {
+    const listing = x => `<a href="/mod/${x.id}" data-nav>${esc(x.name)}</a>`;
+    const button = (state, label) => `<button data-patch-decision="${state}">${label}</button>`;
+    const decided = m.state === 'confirmed' ? 'Linked' : 'Dismissed';
+    return `<section class="panel" data-patch="${m.patch.id}" data-base="${m.base.id}" data-etag="${esc(m.etag)}">
+      <h3>${listing(m.patch)} requires ${listing(m.base)}</h3>
+      <p>The patch manifest names <code>${esc(m.base.package)}</code> version ${esc(m.base.version)}. The base package declares the same ID and version.</p>
+      <div class="actions">${m.state === 'pending' ? '' : `<span>${decided}</span>`}${m.state === 'confirmed' ? '' : button('confirmed', 'Link listings')}${m.state === 'dismissed' ? '' : button('dismissed', m.state === 'confirmed' ? 'Remove link' : 'Dismiss')}</div>
+    </section>`;
+  }
+  const pending = matches.filter(m => m.state === 'pending'), reviewed = matches.filter(m => m.state !== 'pending');
+  return `<h3 class="section-title">Patch dependencies</h3>${pending.map(card).join('')}${reviewed.length ? `<details><summary>Reviewed links (${reviewed.length})</summary>${reviewed.map(card).join('')}</details>` : ''}`;
+}
 async function adminPage(current) {
   if (!needUser()) return;
   if (session.user.role !== 'admin') throw new Error('Admin access required.');
-  const [users, allMods, imports, importErrors] = await Promise.all([api('/api/admin/users'), api('/api/mods'), api('/api/admin/imports'), api('/api/admin/import-errors')]); if (current !== routeVersion) return;
+  const [users, allMods, imports, importErrors, patches] = await Promise.all([api('/api/admin/users'), api('/api/mods'), api('/api/admin/imports'), api('/api/admin/import-errors'), api('/api/admin/patch-links')]); if (current !== routeVersion) return;
   const usernames = new Map(users.map(u => [u.id, u.username]));
   const listingChoices = [...allMods].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
-  view.innerHTML = `<h2>Admin</h2>${importErrors.length ? `<h3 class="section-title">Import errors</h3>${importErrors.map(p => `<section class="panel"><p>${link(p.source.url, `Post ${p.id}`)} · ${esc(p.reason)}</p><button data-import-retry="${p.id}">Retry next poll</button> <button class="link-button danger" data-import-dismiss="${p.id}">Dismiss</button></section>`).join('')}` : ''}<h3 class="section-title">Pending imports</h3><p class="muted">Accept posts for the index here. Release approval is managed separately.</p>${imports.map(c => importCard(c, listingChoices)).join('') || '<p>No pending imports.</p>'}<h3 class="section-title">Users</h3><div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Registered</th><th>Mods</th><th>Votes</th><th></th></tr></thead><tbody>${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td class="date">${date(u.created_at)}</td><td>${u.mods}</td><td>${u.votes}</td><td>${u.id !== session.user.id ? `<button class="link-button danger" data-delete-user="${u.id}" data-name="${esc(u.username)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div><h3 class="section-title">Mods</h3><div class="scroll"><table><thead><tr><th>Name</th><th>Author</th><th></th></tr></thead><tbody>${allMods.map(m => `<tr><td><a href="/mod/${m.id}" data-nav>${esc(m.name)}</a></td><td>${esc(usernames.get(m.user_id) || m.author)}</td><td><button class="link-button danger" data-delete-mod="${m.id}">Remove</button></td></tr>`).join('') || '<tr><td colspan="3">No mods.</td></tr>'}</tbody></table></div>`;
+  view.innerHTML = `<h2>Admin</h2>${patchReview(patches)}${importErrors.length ? `<h3 class="section-title">Import errors</h3>${importErrors.map(p => `<section class="panel"><p>${link(p.source.url, `Post ${p.id}`)} · ${esc(p.reason)}</p><button data-import-retry="${p.id}">Retry next poll</button> <button class="link-button danger" data-import-dismiss="${p.id}">Dismiss</button></section>`).join('')}` : ''}<h3 class="section-title">Pending imports</h3><p class="muted">Accept posts for the index here. Release approval is managed separately.</p>${imports.map(c => importCard(c, listingChoices)).join('') || '<p>No pending imports.</p>'}<h3 class="section-title">Users</h3><div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Registered</th><th>Mods</th><th>Votes</th><th></th></tr></thead><tbody>${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td class="date">${date(u.created_at)}</td><td>${u.mods}</td><td>${u.votes}</td><td>${u.id !== session.user.id ? `<button class="link-button danger" data-delete-user="${u.id}" data-name="${esc(u.username)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div><h3 class="section-title">Mods</h3><div class="scroll"><table><thead><tr><th>Name</th><th>Author</th><th></th></tr></thead><tbody>${allMods.map(m => `<tr><td><a href="/mod/${m.id}" data-nav>${esc(m.name)}</a></td><td>${esc(usernames.get(m.user_id) || m.author)}</td><td><button class="link-button danger" data-delete-mod="${m.id}">Remove</button></td></tr>`).join('') || '<tr><td colspan="3">No mods.</td></tr>'}</tbody></table></div>`;
   wireImportFilters(listingChoices);
 }
 async function render() {
@@ -491,6 +509,12 @@ document.addEventListener('click', async event => {
       const requested = Number(button.dataset.vote), value = button.getAttribute('aria-pressed') === 'true' ? 0 : requested;
       const result = await api(`/api/mods/${id}/vote`, {method: 'PUT', body: {value}});
       if (location.pathname === '/') {mods = mods.map(m => m.id === result.id ? result : m); indexTable();} else await render();
+    }
+    if (button.dataset.patchDecision) {
+      button.disabled = true;
+      const card = button.closest('[data-patch]');
+      await api('/api/admin/patch-links', {method: 'PUT', body: {patch_id: Number(card.dataset.patch), base_id: Number(card.dataset.base), state: button.dataset.patchDecision, etag: card.dataset.etag}});
+      await render();
     }
     if (button.dataset.importRetry || button.dataset.importDismiss) {
       button.disabled = true;

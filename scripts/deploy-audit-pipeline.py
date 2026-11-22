@@ -227,7 +227,7 @@ def main():
             trial = backup / "trial"
             shutil.copytree(backup / "data", trial, symlinks=True)
             trial_result = database(trial, True)
-            if trial_result["schema_version"] != 11 or trial_result["counts"] != before["counts"] or trial_result["api_spent_or_reserved_usd"] != before["api_spent_or_reserved_usd"]:
+            if trial_result["schema_version"] != 12 or trial_result["counts"] != before["counts"] or trial_result["api_spent_or_reserved_usd"] != before["api_spent_or_reserved_usd"]:
                 raise RuntimeError("Trial migration changed existing data or accounting")
             modified = True
             after = database(data, True)
@@ -279,7 +279,7 @@ def main():
         run("systemctl", "enable", "--now", "he-mod-index-audit.timer")
         run("systemctl", "is-active", "--quiet", "he-mod-index-audit.timer")
         print(json.dumps({"revision": manifest["revision"], "backup": str(backup),
-                          "schema_version": 11, "integrity": after["integrity"],
+                          "schema_version": after["schema_version"], "integrity": after["integrity"],
                           "configuration_preserved": True, "local_health": "ok", "public_health": "ok",
                           "audit_timer": "active", "openai_cap_usd": 20, "modal_monthly_cap_usd": 15}, indent=2), flush=True)
     except Exception:

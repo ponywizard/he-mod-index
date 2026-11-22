@@ -810,7 +810,7 @@ safety. Results are `no_findings`, `findings`, `incomplete`, or `red_flag`.
 Only completed model output with full text coverage and verifiable source
 quotes can produce `no_findings`; failures and budget exhaustion cannot.
 
-`audit review` requires an **existing** schema-11 database and shares its
+`audit review` requires an **existing** schema-12 database and shares its
 `ingest_usage` ledger and lock. It never creates a separate live spending pool,
 migrates schema, provisions accounts or writes listings. The cap is cumulative
 across ingestion and audits and cannot exceed **$20** in this pilot. Every
@@ -902,6 +902,17 @@ remains separate. Reports do not assert that remotely hosted files stay unchange
 Queued, running, missing-download, failed, oversized and partial outcomes have
 distinct progress explanations. Coverage entries are grouped and collapsed. Local
 inspection outcomes do not show a model-review timestamp or count as model reviews.
+
+On a download check, the worker reads the installed `mods/<id>/mod.json` from
+the same isolated inspection, including PCKs wrapped in ZIPs. When its `patches`
+map names a package ID and exact numeric version supplied by a single listing,
+**Admin → Patch dependencies** offers a link between the two. The admin can
+confirm, dismiss, or remove the link. Confirmed links appear beside Downloads on
+both pages with the version from the package manifest, even for an unversioned
+listing. Each listing keeps its own downloads, release history and review.
+A different revision or changed inspected bytes require a new decision.
+Existing packages gain this information on their next ordinary download check,
+which reuses their cached inspections and paid reviews. Matching adds no model call.
 
 Complete, clean, single-download reviews can improve names/descriptions and search
 aliases. A current-context comparison protects edits/history changes made during
@@ -1016,7 +1027,7 @@ multipart downloads, thumbnail crops, remote-image validation, migrations,
 account wizard validation/cancellation, and deletion cascades. Tests never write
 to the running site's data.
 
-Schema version 10 is recorded in `PRAGMA user_version`. A transaction migrates
+Schema version 12 is recorded in `PRAGMA user_version`. A transaction migrates
 older versions automatically, preserving listings, votes, and release checks.
 Version 4 removes the retired Hot metric's activity table and index.
 Version 5 preserves existing IDs and prevents reuse of subsequently deleted
@@ -1032,6 +1043,8 @@ Version 9 adds redirects for merged listing IDs. Only GET/HEAD requests redirect
 stale writes cannot modify the surviving listing.
 Version 10 adds per-listing thread-update overrides. Existing listings keep their
 previous behavior until an admin changes the setting.
+Version 11 adds the audit job queue and editorial aliases. Version 12 records
+inspected patch declarations and admin decisions about dependency links.
 Existing accounts keep their username display until they enable Anonymous.
 Existing single downloads become one-item arrays with a filename inferred from the URL.
 Existing local screenshots get centered thumbnails on startup; authors can

@@ -8,6 +8,10 @@ Do not register accounts or call write endpoints as part of this workflow.
 
 - `GET /api/mods` returns a JSON array of listings, newest updated first.
 - `GET /api/mods/{id}` returns one listing; an unknown ID returns HTTP 404.
+  The optional `patch_links` array contains admin-confirmed dependencies. Each
+  item has the linked listing’s `id`, `name`, package `version`, and `relation`.
+  A `requires` link identifies the base package the patch needs. An
+  `available_patch` link leads from the base to its separately installed patch.
 - `GET /api/mods/{id}/history` returns published source entries, newest first.
   Each entry has `post_id`, `posted_at`, `source_url`, `name`, `version`,
   `short_description`, `description`, and `downloads`. Held imports are excluded.

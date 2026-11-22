@@ -72,6 +72,7 @@ type auditModelResult struct {
 	Metadata   auditMetadata   `json:"metadata"`
 }
 type auditReport struct {
+	patchManifest        string              // Derived locally from the inspected bytes for the current job.
 	MultiPass            *auditMultiCoverage `json:"multi_pass,omitempty"`
 	Policy               string              `json:"policy"`
 	SHA256               string              `json:"sha256"`

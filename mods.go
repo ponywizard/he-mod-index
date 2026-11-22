@@ -25,6 +25,7 @@ type modInput struct {
 type mod struct {
 	modInput
 	SecurityReview auditPublicSummary `json:"security_review"`
+	PatchLinks     []patchLink        `json:"patch_links,omitempty"`
 	SearchAliases  []string           `json:"search_aliases,omitempty"`
 	ID             int64              `json:"id"`
 	UserID         int64              `json:"user_id"`
@@ -160,6 +161,10 @@ func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
 	}
 	list := []mod{m}
 	if err = a.attachAuditSummaries(list); err != nil {
+		return err
+	}
+	list[0].PatchLinks, err = a.confirmedPatchLinks(r.Context(), id)
+	if err != nil {
 		return err
 	}
 	return writeJSON(w, 200, list[0])
