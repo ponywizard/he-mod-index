@@ -78,7 +78,7 @@
   every paid pass and checking the current download's exact bytes. Preserve
   incomplete coverage, source citations, human approval and operator edits.
   For proven uncharged size-limit rejections it may run one new multi-pass call
-  per invocation, with at most $4 reserved per plan inside the shared $20 cap.
+  per invocation, with at most $6 reserved per plan inside the shared $20 cap.
   Continue only unattempted passes; failed or uncertain paid work stays held.
   Public text exports contain the same current-release evidence as the UI and
   exclude private context, account identifiers and billing records.

@@ -524,7 +524,7 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	}
 	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload, CachedReview: a.completedMultiReview}
 	deps.MultiStep = func(ctx context.Context, file string, current auditContext) (auditMultiReport, error) {
-		args := []string{"--file", file, "--mod", fmt.Sprint(current.ModID), "--url", current.ArtifactURL, "--budget", fmt.Sprintf("%.6f", *budget), "--allowance", "4", "--steps", "1"}
+		args := []string{"--file", file, "--mod", fmt.Sprint(current.ModID), "--url", current.ArtifactURL, "--budget", fmt.Sprintf("%.6f", *budget), "--allowance", "6", "--steps", "1"}
 		if *gdre != "" {
 			args = append(args, "--recover-scenes", "--python", *python, "--bridge", *bridge, "--gdre-zip", *gdre, "--modal-env-file", *modalEnv)
 		}

@@ -246,6 +246,19 @@ func TestAuditMultiReservationTransfersAcrossDatabaseHandles(t *testing.T) {
 	if _, err = c.reserveUsage(context.Background(), "audit_multi_source", 1); err == nil {
 		t.Fatal("closed plan resumed dispatch")
 	}
+	t.Setenv("DATA_DIR", a.cfg.DataDir)
+	var output strings.Builder
+	if err = runAudit(context.Background(), []string{"status"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var status map[string]int64
+	if err = json.Unmarshal([]byte(output.String()), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status["settled_micros"] != 50 || status["multi_pass_settled_micros"] != 50 ||
+		status["outstanding_reserved_micros"] != 50 || status["spent_or_reserved_micros"] != 100 {
+		t.Fatal("unexpected ledger totals after releasing the plan hold", status)
+	}
 }
 
 // Opt-in end-to-end check of the compiled static binary with a public package.

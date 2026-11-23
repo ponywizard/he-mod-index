@@ -12,7 +12,7 @@ const auditMultiPolicy = "static-multipass-v1"
 const auditMultiMaxText = 4 << 20
 
 // Explicit CLI pilots can size larger source repositories. The automatic worker
-// still enforces its independent $4 whole-plan allowance in the shared ledger.
+// still enforces its independent $6 whole-plan allowance in the shared ledger.
 const auditMultiMaxPasses = 16
 const auditMultiMaxOutput = 24000
 const auditMultiCallMicros int64 = (180000+4096)*2 + auditMultiMaxOutput*10

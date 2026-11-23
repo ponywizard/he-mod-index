@@ -400,11 +400,22 @@ func runAudit(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		defer db.Close()
-		var spent int64
-		if err = db.QueryRow("SELECT COALESCE(SUM(COALESCE(actual_micros,reserved_micros)),0) FROM ingest_usage").Scan(&spent); err != nil {
+		var settled, outstanding, multiSettled int64
+		err = db.QueryRowContext(ctx, `SELECT
+			COALESCE(SUM(actual_micros),0),
+			COALESCE(SUM(reserved_micros) FILTER (WHERE actual_micros IS NULL),0),
+			COALESCE(SUM(actual_micros) FILTER (WHERE stage IN ('audit_multi_source','audit_multi_final')),0)
+			FROM ingest_usage`).Scan(&settled, &outstanding, &multiSettled)
+		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"schema_version": schemaVersion, "spent_or_reserved_micros": spent})
+		return json.NewEncoder(out).Encode(map[string]any{
+			"schema_version":              schemaVersion,
+			"settled_micros":              settled,
+			"outstanding_reserved_micros": outstanding,
+			"spent_or_reserved_micros":    settled + outstanding,
+			"multi_pass_settled_micros":   multiSettled,
+		})
 	case "fetch":
 		if *raw == "" || *output == "" {
 			return errors.New("fetch requires --url and --out")

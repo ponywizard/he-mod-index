@@ -744,7 +744,7 @@ publishes findings through the normal release-bound audit UI. This makes no new
 model calls. A changed file hash cannot inherit the earlier report. Multi-pass
 coverage remains incomplete, and publication changes neither human approval nor
 listing copy. When the ordinary review stops at a proven uncharged size limit,
-the worker can also start a bounded multi-pass plan: at most $4 reserved within
+the worker can also start a bounded multi-pass plan: at most $6 reserved within
 the shared $20 cap, and one new model call per worker invocation. Unfinished
 plans return to the queue; the next invocation checks the download bytes again
 and resumes only unattempted work. Paid single-pass failures are not retried by
@@ -829,7 +829,10 @@ across ingestion and audits and cannot exceed **$20** in this pilot. Every
 request reserves a conservative byte-based upper bound before dispatch; failed
 requests retain that reservation. Astra uses standard service pricing, 12,000
 maximum output tokens including reasoning, and no cache writes. No automatic
-retries or model fallback are enabled. `audit status` prints the shared total.
+retries or model fallback are enabled. The operator command `audit status`
+reports settled costs, outstanding reservations and their shared total in
+millionths of a US dollar. `multi_pass_settled_micros` is the portion of
+settled costs from multi-pass source and final calls.
 
 For the operator's included-credit-only policy, API Auto Recharge is off and
 there is no purchased balance or pay-as-you-go fallback. The application cap is
@@ -881,7 +884,7 @@ Otherwise the resolver peels the release tag to an exact commit and downloads
 that commit’s source ZIP. These reports are explicitly source-only: release
 binaries, external dependencies and separately distributed components remain
 unverified. They cannot earn green coverage or automatically change listing copy.
-The automatic worker retains its $4 whole-plan limit; larger source repositories
+The automatic worker can reserve up to $6 per plan. Larger source repositories
 need an explicitly sized CLI pilot within the same $20 cumulative cap. Resolution preserves the listed URL, records the chosen
 download URL in the report, and retains public-IP pinning through redirects.
 Raw Python joins GDScript as a supported direct source format. No code is executed.
