@@ -635,6 +635,15 @@ once; encrypted and opaque components remain visible as blockers. Oversized
 individual lines and plan limits are reported explicitly. The ordinary 120 KB
 inspection limit is unchanged.
 
+For large mixed JSON and Godot text scenes, the inspector can build a separate
+`::data-view-v1` evidence file. It preserves script text, resource references
+and string values outside recognized scene buffers. It can wrap compact JSON
+between tokens and replace large numeric arrays or encoded scene buffers with
+a visible placeholder. The inventory records the original member hash, each
+omitted byte range (zero-based, end exclusive) and its SHA-256. Citations use
+the view’s own hash and lines. An omission adds an `opaque_buffer` issue and
+keeps coverage incomplete.
+
 Sizing is not a review or a spending reservation. The estimate excludes scene
 recovery, listing context, full request overhead and the final cross-file review;
 those must be measured before a paid multi-pass pilot. A sizing output cannot be

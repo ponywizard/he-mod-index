@@ -66,6 +66,9 @@ func buildAuditMultiPlan(in auditInspection, c auditContext) (auditMultiPlan, er
 		return p, err
 	}
 	for _, issue := range in.Issues {
+		if issue.Code == "limit" && strings.HasPrefix(issue.Detail, "Text exceeds review context limit") {
+			return p, errors.New(auditMultiTextLimit)
+		}
 		if issue.Code != "unsupported" && issue.Code != "opaque_buffer" {
 			return p, fmt.Errorf("multi-pass preflight blocked: %s", issue.Code)
 		}
@@ -144,7 +147,7 @@ func (p auditMultiPlan) sourceInput(ids []string) map[string]any {
 		ch, _ := p.chunk(id)
 		sources = append(sources, map[string]any{"id": id, "path": ch.Path, "file_sha256": ch.FileHash, "chunk_sha256": ch.Hash, "start_line": ch.StartLine, "end_line": ch.EndLine, "numbered_text": auditNumberedRange(p.text(ch), ch.StartLine)})
 	}
-	return map[string]any{"mode": "source", "policy": p.Policy, "inspection": inventory, "current_context": p.Context, "required_ids": ids, "sources": sources}
+	return p.Inspection.describeDataViews(map[string]any{"mode": "source", "policy": p.Policy, "inspection": inventory, "current_context": p.Context, "required_ids": ids, "sources": sources})
 }
 
 // Excerpts are selected from original bytes, never synthesized source. Final
@@ -201,7 +204,7 @@ func (p auditMultiPlan) finalInput(results []auditMultiResult) (map[string]any, 
 	for _, e := range excerpts {
 		sources = append(sources, map[string]any{"id": e.ID, "path": e.Path, "start_line": e.StartLine, "end_line": e.EndLine, "numbered_text": auditNumberedRange(e.Text, e.StartLine)})
 	}
-	return map[string]any{"mode": "cross_file", "policy": p.Policy, "artifact_sha256": p.Inspection.SHA256, "current_context": p.Context, "required_ids": ids, "previous_passes": results, "sources": sources, "coverage_limit": "Only cited original excerpts are present; this final pass does not reread all source."}, excerpts
+	return p.Inspection.describeDataViews(map[string]any{"mode": "cross_file", "policy": p.Policy, "artifact_sha256": p.Inspection.SHA256, "current_context": p.Context, "required_ids": ids, "previous_passes": results, "sources": sources, "coverage_limit": "Only cited original excerpts are present; this final pass does not reread all source."}), excerpts
 }
 func (p auditMultiPlan) validate(r auditMultiResult, ids []string, excerpts []auditMultiExcerpt, final bool) error {
 	if len(r.Summary) > 2000 || len(r.Findings) > 20 || len(r.Flows) > 40 || len(r.Unresolved) > 24 || len(r.Reviewed) != len(ids) {

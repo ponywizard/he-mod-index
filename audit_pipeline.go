@@ -161,7 +161,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	if deps.CachedReview != nil {
 		cached, found, e := deps.CachedReview(ctx, hash)
 		if e != nil {
-			return fail("Completed multi-pass evidence failed validation; no new model request was made.")
+			return fail(auditStopCode(e.Error(), "saved_evidence_invalid"))
 		}
 		if found {
 			if cached.SHA256 != hash || cached.Policy != auditMultiPolicy || cached.MultiPass == nil || cached.ValidationVersion != auditValidationVersion {
@@ -212,7 +212,11 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	}
 	localIncomplete := noSource && r.State == "incomplete" && r.Result == nil && r.Error == "No readable source files"
 	if reviewErr != nil || r.Error != "" && !localIncomplete {
-		return fail("Review could not be validated or completed. Paid attempts are retained; no automatic retry is made for the same bytes.")
+		detail := r.Error
+		if reviewErr != nil {
+			detail = reviewErr.Error()
+		}
+		return fail(auditStopCode(detail, legacyAuditReviewFailure))
 	}
 	if r.SHA256 != hash || r.Model != "gpt-6.2-sol" || r.Reasoning != "xhigh" {
 		return fail("Review identity did not match the downloaded artifact.")
@@ -222,7 +226,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 		// plan. Paid/uncertain single-pass attempts never enter this path.
 		progress, e := deps.MultiStep(ctx, file, c)
 		if e != nil {
-			return fail("Multi-pass review could not complete within its limits or failed validation. Existing attempts are retained.")
+			return fail(auditStopCode(e.Error(), "multipass_stopped"))
 		}
 		if progress.SHA256 != hash || progress.Policy != auditMultiPolicy {
 			return fail("Multi-pass progress identity mismatch.")
@@ -233,7 +237,10 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 			}
 			verified, found, e := deps.CachedReview(ctx, hash)
 			if e != nil || !found || verified.SHA256 != hash || verified.MultiPass == nil {
-				return fail("Completed multi-pass evidence failed validation.")
+				if e != nil {
+					return fail(auditStopCode(e.Error(), "saved_evidence_invalid"))
+				}
+				return fail("saved_evidence_invalid")
 			}
 			latest, e := a.auditListingContext(ctx, j.ModID)
 			if e != nil || !auditHasURL(latest, j) {
@@ -244,7 +251,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 			return a.storeAuditJobReport(ctx, j, verified, resolved, hash, checked)
 		}
 		if progress.Terminal {
-			return fail("Multi-pass review stopped without a complete cross-file pass; no automatic retry.")
+			return fail(auditStopCode(progress.Error, "multipass_stopped"))
 		}
 		_, e = a.db.ExecContext(ctx, "UPDATE audit_jobs SET state='pending',report_json='',error='',next_check_at=0 WHERE id=? AND sha256=?", j.ID, hash)
 		return e
@@ -257,7 +264,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 		verified.ValidationVersion = auditValidationVersion
 		verified.Issues = in.Issues
 	} else if err != nil {
-		return fail("Saved review failed evidence validation.")
+		return fail(auditStopCode(err.Error(), "saved_evidence_invalid"))
 	}
 	verified.MetadataCurrent = r.ContextSHA256 == auditContextHash(c)
 	return a.storeAuditJobReport(ctx, j, verified, resolved, hash, checked)
@@ -353,11 +360,13 @@ func auditPipelineLock(dir string) (func(), error) {
 	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
+const legacyAuditReviewFailure = "Review could not be validated or completed. Paid attempts are retained; no automatic retry is made for the same bytes."
+
 // Recheck proven uncharged input rejections and security-valid cached output
 // held only for invalid metadata. Preserve every original attempt and paid
 // report; these recoveries cannot dispatch another call for the same bytes.
 func (a *app) queueRecoverableAuditReports(ctx context.Context, cache string) error {
-	rows, err := a.db.QueryContext(ctx, auditJobSelect+`WHERE state='failed' AND sha256<>'' AND error='Review could not be validated or completed. Paid attempts are retained; no automatic retry is made for the same bytes.'`)
+	rows, err := a.db.QueryContext(ctx, auditJobSelect+`WHERE state='failed' AND sha256<>'' AND error=?`, legacyAuditReviewFailure)
 	if err != nil {
 		return err
 	}
@@ -385,10 +394,17 @@ func (a *app) queueRecoverableAuditReports(ctx context.Context, cache string) er
 		}
 		if !auditLegacyInputRejection(r) {
 			var in auditInspection
-			if auditReadJSON(filepath.Join(cache, j.SHA256, "inspection.json"), &in) != nil {
-				continue
+			recovered := false
+			if auditReadJSON(filepath.Join(cache, j.SHA256, "inspection.json"), &in) == nil {
+				_, recovered = recoverAuditEditorial(filepath.Join(cache, j.SHA256), in, r)
 			}
-			if _, ok := recoverAuditEditorial(filepath.Join(cache, j.SHA256), in, r); !ok {
+			if !recovered {
+				// Explain an existing failure without requeueing it or touching paid evidence.
+				if reason := auditStopCode(r.Error, ""); reason != "" {
+					if _, err := a.db.ExecContext(ctx, `UPDATE audit_jobs SET error=? WHERE id=? AND state='failed' AND sha256=? AND error=?`, reason, j.ID, j.SHA256, legacyAuditReviewFailure); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 		}

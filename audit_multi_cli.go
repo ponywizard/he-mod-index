@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -51,6 +52,9 @@ func recoverAuditMulti(ctx context.Context, bundle auditResourceInspection, data
 		return in, nil
 	}
 	for _, issue := range in.Issues {
+		if issue.Code == "limit" && strings.HasPrefix(issue.Detail, "Text exceeds review context limit") {
+			return in, errors.New(auditMultiTextLimit)
+		}
 		if issue.Code != "unsupported" && issue.Code != "opaque_buffer" {
 			return in, fmt.Errorf("recovery blocked: %s", issue.Code)
 		}

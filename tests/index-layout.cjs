@@ -171,6 +171,7 @@ async function screenshot(name) {
   assert.equal(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).icon"), '❓');
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).text"), /no model review/);
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'needs_download'}).text"), /direct package/);
+  assert.equal(await evaluate("auditStatus({state:'incomplete',progress:'citation_invalid',reason:'An evidence citation could not be verified against the supplied source.'}).text"), 'An evidence citation could not be verified against the supplied source.');
   assert.equal(await evaluate("renderAuditReports({summary:{state:'incomplete',progress:'inspection_limit'},reports:[{version:'1',url:'https://example.org/mod.pck',state:'incomplete',model_reviewed:false,model:'gpt-6.2-sol',reviewed_at:0,issues:[],findings:[]}]}).includes('gpt-6.2-sol')"), false);
   assert.equal(await evaluate("document.querySelector('.audit-questions').open"), false);
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.audit-artifact a')).find(a => a.href.includes('codeload.github.com')).textContent"), 'Release source archive');

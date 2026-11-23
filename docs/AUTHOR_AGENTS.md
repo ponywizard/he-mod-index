@@ -64,7 +64,10 @@ Listings contain `id`, `name`, `version`, `game_version`, `short_description`,
 `security_review` contains `state`, `complete`, `checked_at`, `total`, `processed`,
 `reviewed` and `progress`. `processed` counts fresh completed download checks;
 `reviewed` counts those with validated model output. `progress` explains an
-incomplete state. The index shows ⏳ for `progress: "queued"`. A `mixed` value means downloads differ. Its states are `not_reviewed`, `incomplete`, `stale`, `no_findings`,
+incomplete state. When the worker identifies a specific stop, `progress` gives
+its code (for example `citation_invalid`, `source_coverage`, `plan_allowance`, or
+`shared_budget`) and the optional `reason` gives a public explanation. For mixed
+downloads, each report has its own `status` and `summary`. The index shows ⏳ for `progress: "queued"`. A `mixed` value means downloads differ. Its states are `not_reviewed`, `incomplete`, `stale`, `no_findings`,
 `findings`, or `red_flag`. Findings can coexist with incomplete coverage.
 Imported listings may be unreviewed. Timestamps are Unix seconds. For imported
 listings, `created_at` is the earliest accepted source post date and `updated_at`
@@ -90,7 +93,10 @@ and remote files can change at the same URL.
 
 Agent Security Review is separate from the human release check. A completed
 static review is not a safety guarantee. Encrypted content is red-flagged;
-unsupported/omitted content prevents complete coverage. All current downloads
+unsupported/omitted content prevents complete coverage. File paths ending in
+`::data-view-v1` cite lines of a separately hashed JSON or scene view. Large
+numeric and encoded buffers omitted from those views appear as `opaque_buffer`
+coverage limitations. All current downloads
 need fresh complete reviews for a green icon. Download checks expire after 24
 hours; changed file bytes require their own report even at the same URL.
 

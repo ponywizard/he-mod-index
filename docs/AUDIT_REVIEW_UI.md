@@ -23,7 +23,9 @@ the report. Color must not be the only distinction.
 
 The collapsed summary is only the icon and **Agent Security Review**. Inside:
 
-- Plain-language conclusion and a separate coverage line. Findings and incomplete
+- Plain-language conclusion and a separate coverage line. Show the worker’s
+  public stop reason in the tooltip and report. Downloads with different stops
+  show individual reasons inside the disclosure. Findings and incomplete
   coverage can coexist; a warning must not conceal omitted or opaque content.
 - Findings with severity, explanation, file/line and quoted evidence; escape all
   model/package text and do not interpret it as HTML or commands.

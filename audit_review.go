@@ -350,7 +350,7 @@ func revalidateAudit(in auditInspection, saved auditReport, result *auditModelRe
 // Exact artifact hashes are independent of URL, filename and mod ID. Metadata
 // reuse is separately qualified by the current listing/history fingerprint.
 func auditReviewInput(in auditInspection, c auditContext, instructions, reasoning string, maxOutput int) (map[string]any, string, error) {
-	input := map[string]any{"inspection": in, "current_context": c, "metadata_evidence_texts": auditEvidenceTexts(auditInspection{}, c)}
+	input := in.describeDataViews(map[string]any{"inspection": in, "current_context": c, "metadata_evidence_texts": auditEvidenceTexts(auditInspection{}, c)})
 	frozen, err := json.Marshal(map[string]any{"instructions": instructions, "input": input, "schema": auditSchema(), "reasoning": reasoning, "max_output_tokens": maxOutput})
 	if err != nil {
 		return nil, "", err

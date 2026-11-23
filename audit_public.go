@@ -18,6 +18,7 @@ type auditPublicSummary struct {
 	Reviewed  int    `json:"reviewed"`
 	Processed int    `json:"processed"`
 	Progress  string `json:"progress"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 type auditPublicReport struct {
@@ -55,7 +56,9 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	}
 	if j.State == "failed" {
 		p.Status = "review_failed"
-		switch {
+		switch reason := auditStopMessages[j.Error]; {
+		case reason != "":
+			p.Status, j.Error = j.Error, reason
 		case strings.Contains(j.Error, "direct") || strings.Contains(j.Error, "explicit package") || strings.Contains(j.Error, "not a supported"):
 			p.Status = "needs_download"
 		case strings.Contains(j.Error, "Download"):
@@ -165,6 +168,9 @@ func summarizeAudits(m mod, jobs []auditJob, now int64) auditPublicSummary {
 	}
 	if len(statuses) > 1 {
 		s.Progress = "mixed"
+	}
+	if len(statuses) == 1 {
+		s.Reason = auditStopMessages[s.Progress]
 	}
 	switch {
 	case red:

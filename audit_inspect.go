@@ -26,12 +26,13 @@ const auditMaxFiles = 2000
 const auditMaxText = 120000
 
 type auditFile struct {
-	Path   string `json:"path"`
-	SHA256 string `json:"sha256"`
-	Size   int    `json:"size"`
-	Kind   string `json:"kind"` // text, asset, numeric_data, container, opaque
-	Text   string `json:"text,omitempty"`
-	SameAs string `json:"same_as,omitempty"`
+	Path    string           `json:"path"`
+	SHA256  string           `json:"sha256"`
+	Size    int              `json:"size"`
+	Kind    string           `json:"kind"` // text, asset, numeric_data, container, opaque
+	Text    string           `json:"text,omitempty"`
+	SameAs  string           `json:"same_as,omitempty"`
+	Omitted []auditByteRange `json:"omitted_ranges,omitempty"`
 }
 type auditIssue struct {
 	Path   string `json:"path"`
@@ -48,11 +49,11 @@ type auditInspection struct {
 }
 type auditInspector struct {
 	auditInspection
-	expanded, textBytes int
-	textLimit           int
-	textHashes          map[string]string
-	resources           *[]auditResource
-	sizing              *auditSizePlan
+	expanded, textBytes, omittedRanges int
+	textLimit                          int
+	textHashes                         map[string]string
+	resources                          *[]auditResource
+	sizing                             *auditSizePlan
 }
 
 type auditResource struct {
@@ -151,27 +152,33 @@ func (s *auditInspector) visit(p string, b []byte, depth int) {
 	} else if len(b) == 0 || utf8.Valid(b) && !bytes.ContainsRune(b, 0) {
 		// Arrays containing only JSON numbers, booleans, null and arrays cannot
 		// carry script text. Hash large mesh coordinate tables without sending
-		// thousands of numbers to the model. Objects/strings are never omitted.
+		// thousands of numbers to the model. Mixed files retain their structure.
 		if ext == ".json" && len(b) > 4096 && auditNumericJSON(b) {
 			f.Kind = "numeric_data"
-		} else if s.sizing != nil {
-			// Sizing emits hashes and line ranges only. It does not retain source
-			// text or produce an inspection that a paid review can accept.
-			f.Kind = "text"
-			s.sizing.addText(f, b)
-		} else if prior := s.textHashes[f.SHA256]; prior != "" {
-			f.Kind, f.SameAs = "text_alias", prior
-		} else if len(b) > s.textLimit || s.textBytes+len(b) > s.textLimit {
-			s.issue(p, "limit", "Text exceeds review context limit; not silently truncated")
+		} else if s.projectData(f, b, ext) {
+			return
 		} else {
-			f.Kind, f.Text = "text", string(b)
-			s.textBytes += len(b)
-			s.textHashes[f.SHA256] = p
+			s.inspectText(&f, b)
 		}
 	} else {
 		s.issue(p, "unsupported", "Opaque binary, executable, or resource; no complete source review")
 	}
 	s.Files = append(s.Files, f)
+}
+
+func (s *auditInspector) inspectText(f *auditFile, b []byte) {
+	if s.sizing != nil {
+		f.Kind = "text"
+		s.sizing.addText(*f, b)
+	} else if prior := s.textHashes[f.SHA256]; prior != "" {
+		f.Kind, f.SameAs = "text_alias", prior
+	} else if s.textBytes+len(b) > s.textLimit {
+		s.issue(f.Path, "limit", "Text exceeds review context limit; not silently truncated")
+	} else {
+		f.Kind, f.Text = "text", string(b)
+		s.textBytes += len(b)
+		s.textHashes[f.SHA256] = f.Path
+	}
 }
 
 func auditNumericJSON(b []byte) bool {
@@ -375,7 +382,7 @@ func validateAuditInspectionBounded(in auditInspection, policy string, textLimit
 				return fmt.Errorf("text hash mismatch: %s", f.Path)
 			}
 			total += len(f.Text)
-		case "container", "asset", "numeric_data", "opaque", "text_alias":
+		case "container", "asset", "numeric_data", "opaque", "text_alias", "projected_source":
 			if f.Text != "" {
 				return errors.New("unexpected non-text payload")
 			}
@@ -396,6 +403,9 @@ func validateAuditInspectionBounded(in auditInspection, policy string, textLimit
 		} else if f.SameAs != "" {
 			return errors.New("unexpected text alias")
 		}
+	}
+	if err := validateAuditProjections(in, files); err != nil {
+		return err
 	}
 	seenRecovery := map[string]bool{}
 	for _, r := range in.Recovery {

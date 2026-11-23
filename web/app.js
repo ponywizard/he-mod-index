@@ -69,7 +69,7 @@ function auditStatus(s = {}) {
     mixed: 'Downloads have different review statuses. Open the report for details.'
   };
   const [icon, fallback] = states[s.state] || states.not_reviewed;
-  const text = s.state === 'incomplete' ? progress[s.progress] || fallback : fallback;
+  const text = s.state === 'incomplete' ? s.reason || progress[s.progress] || fallback : fallback;
   return {icon, text: text + ((s.state === 'findings' || s.state === 'red_flag') && !s.complete ? ' Coverage is also incomplete.' : '')};
 }
 function securityBadge(m) {
