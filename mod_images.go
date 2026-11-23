@@ -178,7 +178,7 @@ func (a *app) retainCandidateImage(ctx context.Context, c importCandidate, modID
 	if err = tx.QueryRow("SELECT role FROM users WHERE id=?", owner).Scan(&role); err != nil {
 		return err
 	}
-	allowed, err := threadUpdatesAllowed(tx, current, owner)
+	allowed, err := threadUpdatesAllowed(tx, current.ID)
 	if err != nil {
 		return err
 	}
@@ -224,6 +224,13 @@ func (a *app) retainCandidateImage(ctx context.Context, c importCandidate, modID
 	}
 	if n == 0 {
 		return nil
+	}
+	// Keep a pre-existing cover that has no historical image record. Otherwise
+	// replacing it here could delete the only copy needed to undo this release.
+	if cover && actor == nil && current.ImageURL != "" {
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM mod_images WHERE mod_id=? AND image_url=?)", modID, current.ImageURL).Scan(&cover); err != nil {
+			return err
+		}
 	}
 	if cover {
 		if _, err = tx.Exec("UPDATE mods SET image_url=?,thumbnail_url=?,crop_x=?,crop_y=?,crop_size=? WHERE id=?", media.ImageURL, media.ThumbnailURL, media.Crop.X, media.Crop.Y, media.Crop.Size, modID); err != nil {

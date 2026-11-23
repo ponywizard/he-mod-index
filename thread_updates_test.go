@@ -54,7 +54,7 @@ func followRelease(first importCandidate) extractedMod {
 	return e
 }
 
-func TestThreadUpdatesOptInPreservesOwnershipAndReleaseRules(t *testing.T) {
+func TestThreadUpdatesDefaultPreservesOwnershipAndReleaseRules(t *testing.T) {
 	a, admin, owner, m, first := followFixture(t)
 	reviewer := client(a, "192.0.2.3")
 	reviewer.provision(t, "reviewer", "reviewer")
@@ -64,10 +64,7 @@ func TestThreadUpdatesOptInPreservesOwnershipAndReleaseRules(t *testing.T) {
 	e := followRelease(first)
 	e.ImageURL = "https://example.org/first.png"
 	c := seedCandidate(t, a, 43721895, e)
-	if _, err := a.publishCandidate(context.Background(), c.ID, owner.ID, nil, nil, 0); err == nil || !strings.Contains(err.Error(), "Automatic updates are off") {
-		t.Fatal("modder-owned listing did not require opt-in", err)
-	}
-	state := followSetting(t, admin, m.ID, true)
+	state := readJSON[threadUpdateState](t, admin.request("GET", threadUpdatesPath(m.ID), nil, nil))
 	if !state.Enabled || state.Paused || !state.HasSource {
 		t.Fatal(state)
 	}
@@ -108,7 +105,9 @@ func TestThreadUpdatesKeepAmbiguityAndChronologyChecks(t *testing.T) {
 		change     func(*extractedMod)
 		post       int64
 	}{
-		{"name-only", "ambiguous", func(e *extractedMod) { e.PreviousPostID = 0 }, 43721895},
+		{"same version and name only", "higher version", func(e *extractedMod) { e.PreviousPostID = 0; e.Version = m.Version }, 43721895},
+		{"unversioned name only", "higher version", func(e *extractedMod) { e.PreviousPostID = 0; e.Version = "Unversioned" }, 43721898},
+		{"similar title", "exact title", func(e *extractedMod) { e.PreviousPostID = 0; e.Name += " Mod" }, 43721899},
 		{"uncertain", "Extraction needs review", func(e *extractedMod) { e.Confidence = "uncertain" }, 43721896},
 		{"downgrade", "downgrade", func(e *extractedMod) { e.Version = "0.5.9" }, 43721897},
 		{"older post", "newer release post", func(e *extractedMod) {}, 43720000},
@@ -189,7 +188,13 @@ func TestThreadUpdateSettingsRequireAdminSessionAndCurrentState(t *testing.T) {
 	status(t, admin.request("GET", threadUpdatesPath(99999), nil, nil), 404)
 	manual := admin.addMod(t, "No accepted release")
 	state = readJSON[threadUpdateState](t, admin.request("GET", threadUpdatesPath(manual.ID), nil, nil))
-	status(t, admin.request("PUT", threadUpdatesPath(manual.ID), map[string]any{"enabled": true, "etag": state.ETag}, nil), 409)
+	if !state.Enabled || !state.Paused || state.HasSource {
+		t.Fatal("listing should follow by default and await its first accepted source", state)
+	}
+	followSetting(t, admin, manual.ID, false)
+	if !followSetting(t, admin, manual.ID, true).Paused {
+		t.Fatal("enabling established provenance on a source-less listing")
+	}
 }
 
 func TestThreadUpdatesCanDisableImporterOwnedListing(t *testing.T) {
@@ -261,5 +266,103 @@ func TestThreadUpdateMigrationPreservesDataAndCascades(t *testing.T) {
 	var count int
 	if err := a.db.QueryRow("SELECT COUNT(*) FROM mod_thread_updates").Scan(&count); err != nil || count != 0 {
 		t.Fatal("owner deletion left a permission override", count, err)
+	}
+}
+
+func TestExactTitleUpdateAndRestore(t *testing.T) {
+	a, admin, owner, _ := galleryFixture(t)
+	a.cfg.IngestOptions.owner = owner.ID
+	modder := client(a, "192.0.2.2")
+	modder.provision(t, "modder", "user")
+	m := modder.addMod(t, "Feed Your Queen")
+	e := exampleExtraction()
+	e.Name, e.Version, e.RepositoryURL = m.Name, "1.5", ""
+	e.Downloads = []download{{Filename: "first.pck", URL: "https://u.pone.rs/bboftgkm.pck"}}
+	e.ImageURL = "https://example.org/first.png"
+	first := seedCandidate(t, a, 43733242, e)
+	status(t, admin.request("POST", fmt.Sprintf("/api/admin/imports/%d", first.ID), map[string]any{"action": "publish", "target_id": m.ID, "revision": m.Revision}, nil), 200)
+	before, err := a.readMod(m.ID, 0)
+	if err != nil || before.ImageURL == "" {
+		t.Fatal(before, err)
+	}
+
+	e.Version, e.ImageURL = "1.7", "https://example.org/second.png"
+	e.PreviousPostID = 43722875 // Both announcements reply to a shared anchor.
+	anchor := normalizePost(threadPost{ID: e.PreviousPostID, ThreadID: 40000000, Time: e.PreviousPostID, Text: "MOD ANCHOR!"})
+	if err := a.savePosts(context.Background(), []threadPost{anchor}); err != nil {
+		t.Fatal(err)
+	}
+	e.Downloads = []download{{Filename: "second.pck", URL: "https://u.pone.rs/wiwhdjsg.pck"}}
+	next := seedCandidate(t, a, 43735994, e)
+	path := threadUpdatesPath(m.ID)
+	followSetting(t, admin, m.ID, false)
+	if err = a.publishPending(context.Background(), owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	held, _ := a.readMod(m.ID, 0)
+	if held.Version != "1.5" {
+		t.Fatal("explicit opt-out ignored", held)
+	}
+	followSetting(t, admin, m.ID, true)
+	if err = a.publishPending(context.Background(), owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := a.readMod(m.ID, 0)
+	if current.UserID != before.UserID || current.Version != "1.7" || current.DownloadURL != e.Downloads[0].URL || current.Revision != before.Revision+1 || current.ImageURL == before.ImageURL {
+		t.Fatal("changed-hosted-file update failed", current)
+	}
+	state := readJSON[threadUpdateState](t, admin.request("GET", path, nil, nil))
+	if state.UndoVersion != "1.5" {
+		t.Fatal(state)
+	}
+	restore := map[string]string{"etag": state.ETag}
+	status(t, admin.request("POST", path+"/undo", map[string]string{"etag": "stale"}, nil), 409)
+	status(t, modder.request("POST", path+"/undo", restore, nil), 403)
+	status(t, admin.request("POST", path+"/undo", restore, map[string]string{"X-CSRF-Token": "wrong"}), 403)
+	bearer := client(a, "192.0.2.3")
+	bearer.token = readJSON[map[string]any](t, admin.request("POST", "/api/tokens", map[string]string{"name": "limited"}, nil))["token"].(string)
+	status(t, bearer.request("POST", path+"/undo", restore, nil), 403)
+	status(t, admin.request("POST", path+"/undo", restore, nil), 200)
+	status(t, admin.request("POST", path+"/undo", restore, nil), 409)
+	if err := a.publishPending(context.Background(), owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := a.readMod(m.ID, 0)
+	if after.UserID != before.UserID || after.Revision != current.Revision+1 || fingerprint(after) != fingerprint(before) || after.SourceURL != before.SourceURL || after.UpdatedAt != before.UpdatedAt {
+		t.Fatal("restore lost previous listing", before, after)
+	}
+	history, err := readModHistory(context.Background(), a.db, m.ID)
+	if err != nil || len(history) != 1 || history[0].PostID != first.PostID {
+		t.Fatal(history, err)
+	}
+	var decision string
+	if err := a.db.QueryRow("SELECT state FROM ingest_candidates WHERE id=?", next.ID).Scan(&decision); err != nil || decision != "rejected" {
+		t.Fatal(decision, err)
+	}
+	images := readJSON[[]modImage](t, admin.request("GET", modPath(m)+"/images", nil, nil))
+	files, err := filepath.Glob(filepath.Join(a.cfg.DataDir, "uploads", "*"))
+	if err != nil || len(files) != 2 || len(images) != 1 || images[0].ImageURL != before.ImageURL {
+		t.Fatal(images, files, err)
+	}
+}
+
+func TestManualEditInvalidatesAutomaticReleaseRestore(t *testing.T) {
+	a, admin, owner, m, first := followFixture(t)
+	c := seedCandidate(t, a, 43721895, followRelease(first))
+	if _, err := a.publishCandidate(context.Background(), c.ID, owner.ID, nil, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	path := threadUpdatesPath(m.ID)
+	state := readJSON[threadUpdateState](t, admin.request("GET", path, nil, nil))
+	if state.UndoVersion != m.Version {
+		t.Fatal(state)
+	}
+	current, _ := a.readMod(m.ID, 0)
+	current.Description = "A later manual correction."
+	status(t, admin.request("PUT", modPath(m), current.modInput, nil), 200)
+	status(t, admin.request("POST", path+"/undo", map[string]string{"etag": state.ETag}, nil), 409)
+	state = readJSON[threadUpdateState](t, admin.request("GET", path, nil, nil))
+	if state.UndoVersion != "" || !state.Paused {
+		t.Fatal(state)
 	}
 }

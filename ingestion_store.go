@@ -287,10 +287,9 @@ func entryRepositories(e extractedMod) map[string]bool {
 	return result
 }
 
-// Auto matching never assigns ownership from an anonymous display name. A name
-// match alone requires operator resolution; repository+name or an explicit
-// earlier announcement supplies the additional provenance.
-func matchImport(tx *sql.Tx, c importCandidate, owner int64) (int64, error) {
+// A unique exact title and an advancing release number can identify a new
+// upload even when the author replies to the thread anchor.
+func matchImport(tx *sql.Tx, c importCandidate) (int64, error) {
 	if c.Entry.Confidence != "clear" {
 		return 0, problem(409, "Extraction needs review: "+c.Entry.Reason)
 	}
@@ -418,7 +417,7 @@ func matchImport(tx *sql.Tx, c importCandidate, owner int64) (int64, error) {
 	if m.SourceURL == "" {
 		return 0, problem(409, fmt.Sprintf("Listing #%d has no accepted current source. Use Update listing to establish it.", m.ID))
 	}
-	allowed, err := threadUpdatesAllowed(tx, m, owner)
+	allowed, err := threadUpdatesAllowed(tx, m.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -436,8 +435,13 @@ func matchImport(tx *sql.Tx, c importCandidate, owner int64) (int64, error) {
 			matched = true
 		}
 	}
+	// A shared thread anchor is not an earlier release. Only a published
+	// predecessor can supply conflicting listing identity here.
+	if !matched && len(predecessors) == 0 && strings.EqualFold(m.Name, strings.TrimSpace(c.Entry.Name)) && olderVersion(m.Version, c.Entry.Version) {
+		matched = true
+	}
 	if !matched {
-		return 0, problem(409, "Name matches, but update provenance is ambiguous.")
+		return 0, problem(409, "Confirm the listing. This post needs a release link or an exact title and higher version.")
 	}
 	return m.ID, nil
 }
@@ -478,7 +482,7 @@ func (a *app) publishCandidate(ctx context.Context, id, owner int64, actor *iden
 	}
 	var modID int64
 	if target == nil {
-		modID, err = matchImport(tx, c, owner)
+		modID, err = matchImport(tx, c)
 		if err != nil {
 			return 0, err
 		}
@@ -533,6 +537,13 @@ func (a *app) publishCandidate(ctx context.Context, id, owner int64, actor *iden
 		bump := 0
 		if old.Version != in.Version || !sameReleaseDownloads(old.Downloads, in.Downloads) {
 			bump = 1
+		}
+		if target == nil && bump == 1 {
+			if err = saveThreadUndo(tx, old, c.ID); err != nil {
+				return 0, err
+			}
+		} else if _, err = tx.Exec("DELETE FROM mod_thread_undo WHERE mod_id=?", modID); err != nil {
+			return 0, err
 		}
 		_, err = tx.Exec(`UPDATE mods SET name=?,version=?,game_version=?,download_url=?,downloads_json=?,repository_url=?,short_description=?,description=?,updated_at=?,revision=revision+? WHERE id=?`, in.Name, in.Version, in.GameVersion, in.DownloadURL, string(downloads), in.RepositoryURL, in.ShortDescription, in.Description, postedAt, bump, modID)
 		if err != nil {
@@ -738,7 +749,7 @@ func (a *app) retryImportPost(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-var plainReleaseVersion = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+){1,3}$`)
+var plainReleaseVersion = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+){0,3}$`)
 
 func olderVersion(next, previous string) bool {
 	if !plainReleaseVersion.MatchString(next) || !plainReleaseVersion.MatchString(previous) {

@@ -364,7 +364,16 @@ async function detailPage(id, current) {
 }
 function wireThreadUpdates(id, state) {
   const panel = view.querySelector('[data-thread-updates]');
-  panel.innerHTML = `<form id="thread-updates-form"><label class="checkline"><input type="checkbox" name="enabled"${state.enabled ? ' checked' : ''}${!state.has_source && !state.enabled ? ' disabled' : ''}>Follow thread updates</label><p class="muted" role="status">${esc(state.reason)}</p><button type="submit">Save setting</button></form>`;
+  panel.innerHTML = `<form id="thread-updates-form"><label class="checkline"><input type="checkbox" name="enabled"${state.enabled ? ' checked' : ''}>Follow thread updates</label><p class="muted" role="status">${esc(state.reason)}</p><button type="submit">Save setting</button></form>`;
+  if (state.undo_version) {
+    panel.insertAdjacentHTML('beforeend', `<form id="undo-thread-update"><button type="submit">Undo update · Restore ${esc(state.undo_version)}</button></form>`);
+    wireForm('#undo-thread-update', async () => {
+      await api(`/api/admin/mods/${id}/thread-updates/undo`, {method: 'POST', body: {etag: state.etag}});
+      if (!panel.isConnected) return;
+      await render();
+      notice('Previous release restored.', true);
+    });
+  }
   wireForm('#thread-updates-form', async form => {
     const next = await api(`/api/admin/mods/${id}/thread-updates`, {method: 'PUT', body: {enabled: form.elements.enabled.checked, etag: state.etag}});
     if (!panel.isConnected) return;

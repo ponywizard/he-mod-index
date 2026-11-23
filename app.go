@@ -131,6 +131,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("GET /api/admin/patch-links", a.handle(a.getPatchSuggestions))
 	m.HandleFunc("PUT /api/admin/patch-links", a.handle(a.decidePatchLink))
 	m.HandleFunc("GET /api/admin/mods/{id}/thread-updates", a.handle(a.getThreadUpdates))
+	m.HandleFunc("POST /api/admin/mods/{id}/thread-updates/undo", a.handle(a.undoThreadUpdate))
 	m.HandleFunc("PUT /api/admin/mods/{id}/thread-updates", a.handle(a.updateThreadUpdates))
 	m.HandleFunc("GET /api/admin/import-errors", a.handle(a.listImportErrors))
 	m.HandleFunc("POST /api/admin/import-errors/{id}", a.handle(a.retryImportPost))

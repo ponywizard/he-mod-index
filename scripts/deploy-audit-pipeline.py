@@ -240,7 +240,7 @@ def main():
             trial = backup / "trial"
             shutil.copytree(backup / "data", trial, symlinks=True)
             trial_result = database(trial, True)
-            if trial_result["schema_version"] != 12 or trial_result["counts"] != before["counts"] or trial_result["api_spent_or_reserved_usd"] != before["api_spent_or_reserved_usd"]:
+            if trial_result["schema_version"] != 13 or trial_result["counts"] != before["counts"] or trial_result["api_spent_or_reserved_usd"] != before["api_spent_or_reserved_usd"]:
                 raise RuntimeError("Trial migration changed existing data or accounting")
             modified = True
             after = database(data, True)

@@ -239,20 +239,23 @@ The classifier only selects posts for closer extraction. Its `uncertain` result
 does not permanently hold a post: the extractor judges each mod independently
 using quoted context. A named, versioned bugfix with its own download need not
 repeat the mod's features or installation instructions to be a clear release.
-Automatic updates require a matching repository/name, the same download set, or
-an explicit prior announcement, and a newer source. Importer-owned listings follow
-thread updates by default. On a listing page, admins can enable **Follow thread
-updates** for a modder-owned listing without transferring ownership, or disable
-automatic release updates for any listing. Only an admin session can change this
-setting; owner/reviewer sessions and upload tokens cannot. A listing must first
-have an accepted current release source. The switch does not accept a pending
-post itself; the next poll retries pending candidates using the usual checks.
+All listings follow thread updates by default. An explicit **Follow thread updates**
+setting takes precedence, including settings saved before upgrading. An admin must
+accept the first current source for a manually submitted listing. On subsequent
+polls, a clear newer post can update a single matching listing by exact title
+(case-insensitive) and a higher numeric version, even with a new file-host URL.
+Established repository/name, identical download sets under the same name, and
+explicit predecessor matches still work. Multiple possible targets, uncertain
+extractions, downgrades and intervening manual edits go to **Admin → Pending imports**.
+The switch preserves ownership. Only an admin session can change it.
 
-Name-only matches, user-owned listings without opt-in, and manually edited imports
-wait in **Admin → Pending imports**. Enabling the switch does not clear a manual
-edit: review the next release with **Update listing** to resume. Following releases
-preserves existing descriptions; opting in a modder-owned listing does not enable
-generated overviews for it. The **Find listing** field filters the alphabetical picker by any part
+On a mod page, **Undo update · Restore** withdraws the latest automatic release
+change and restores its previous downloads and source in a new revision. The
+withdrawn candidate stays dismissed on future polls. Another current release or
+a manual listing edit invalidates that restore. Published history from other
+posts is retained. The importer preserves a modder's own descriptions.
+
+In Pending imports, the **Find listing** field filters the alphabetical picker by any part
 of a name, version or `#ID`, without changing an existing selection. Inspect the
 post date, source, description, and download links, then:
 
@@ -810,7 +813,7 @@ safety. Results are `no_findings`, `findings`, `incomplete`, or `red_flag`.
 Only completed model output with full text coverage and verifiable source
 quotes can produce `no_findings`; failures and budget exhaustion cannot.
 
-`audit review` requires an **existing** schema-12 database and shares its
+`audit review` requires an **existing** schema-13 database and shares its
 `ingest_usage` ledger and lock. It never creates a separate live spending pool,
 migrates schema, provisions accounts or writes listings. The cap is cumulative
 across ingestion and audits and cannot exceed **$20** in this pilot. Every
@@ -1027,7 +1030,7 @@ multipart downloads, thumbnail crops, remote-image validation, migrations,
 account wizard validation/cancellation, and deletion cascades. Tests never write
 to the running site's data.
 
-Schema version 12 is recorded in `PRAGMA user_version`. A transaction migrates
+Schema version 13 is recorded in `PRAGMA user_version`. A transaction migrates
 older versions automatically, preserving listings, votes, and release checks.
 Version 4 removes the retired Hot metric's activity table and index.
 Version 5 preserves existing IDs and prevents reuse of subsequently deleted
@@ -1041,10 +1044,11 @@ Version 8 adds retained source image records. Existing covers are preserved; run
 `ingest images` to populate galleries for previously published announcements.
 Version 9 adds redirects for merged listing IDs. Only GET/HEAD requests redirect;
 stale writes cannot modify the surviving listing.
-Version 10 adds per-listing thread-update overrides. Existing listings keep their
-previous behavior until an admin changes the setting.
+Version 10 adds per-listing thread-update overrides.
 Version 11 adds the audit job queue and editorial aliases. Version 12 records
 inspected patch declarations and admin decisions about dependency links.
+Version 13 records the prior release when publishing an automatic release update.
+Listings without an explicit override now follow thread updates by default.
 Existing accounts keep their username display until they enable Anonymous.
 Existing single downloads become one-item arrays with a filename inferred from the URL.
 Existing local screenshots get centered thumbnails on startup; authors can

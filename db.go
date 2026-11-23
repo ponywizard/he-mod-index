@@ -37,7 +37,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 12
+const schemaVersion = 13
 
 func migrateDB(db *sql.DB) (err error) {
 	// Table rebuilds require foreign_keys to be disabled before the transaction.
@@ -184,6 +184,12 @@ func migrateDB(db *sql.DB) (err error) {
 		if _, err = tx.Exec(schemaV12); err != nil {
 			return err
 		}
+		version = 12
+	}
+	if version == 12 {
+		if _, err = tx.Exec(schemaV13); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("PRAGMA foreign_key_check")
 	if err != nil {
@@ -200,6 +206,16 @@ func migrateDB(db *sql.DB) (err error) {
 	}
 	return tx.Commit()
 }
+
+const schemaV13 = `
+CREATE TABLE IF NOT EXISTS mod_thread_undo (
+ mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,
+ candidate_id INTEGER NOT NULL REFERENCES ingest_candidates(id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL, previous TEXT NOT NULL,
+ previous_post_id INTEGER NOT NULL REFERENCES ingest_posts(id)
+);
+PRAGMA user_version=13;
+`
 
 const schemaV12 = `
 CREATE TABLE IF NOT EXISTS audit_patch_manifests (
@@ -235,8 +251,7 @@ CREATE TABLE IF NOT EXISTS mod_audit_aliases (
 PRAGMA user_version=11;
 `
 
-// An admin may opt a modder-owned listing into thread updates, or pause any
-// listing. Missing overrides retain the original importer-owned-only default.
+// Store explicit follow settings independently of the default for new listings.
 const schemaV10 = `
 CREATE TABLE IF NOT EXISTS mod_thread_updates (
  mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,

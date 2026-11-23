@@ -64,8 +64,8 @@ let pendingImport = true;
 const patchMatch = {patch: {id: 2, name: 'Lighter hair', package: 'hair', version: '1.1'}, base: {id: 1, name: 'NPC', package: 'npc', version: '1.0'}, state: 'pending', etag: 'initial-patch'};
 let patchDecision;
 let publishedImport = null;
-let updateSetting = {enabled: false, has_source: true, paused: false, reason: 'Thread updates require manual review.', etag: 'initial-setting'};
-let savedUpdateSetting = null;
+let updateSetting = {enabled: false, has_source: true, paused: false, reason: 'Thread updates require manual review.', etag: 'initial-setting', undo_version: '1.1'};
+let savedUpdateSetting = null, undoRequest = null;
 const importFixture = {id: 10, reason: 'Confirm the matching listing.', source: {id: 2, author: "Anonymous", image: "https://example.org/source.png", time: timestamp - 1000, url: 'https://desuarchive.org/mlp/thread/1/#2', text: '<img src=x onerror="window.unsafe=true"> Source post'}, entry: {name: 'Imported mod', version: '2.0', short_description: 'A discovered mod.', description: 'Install the package.', downloads: [{filename: 'mod.pck', url: 'https://example.org/mod.pck'}]}};
 async function evaluate(expression) {
   const result = await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}, session);
@@ -105,6 +105,11 @@ async function screenshot(name) {
       body = Buffer.from(JSON.stringify([patchMatch]));
     }
     else if (url.pathname === '/api/admin/import-errors') body = Buffer.from('[]');
+    else if (url.pathname === '/api/admin/mods/1/thread-updates/undo' && request.request.method === 'POST') {
+      undoRequest = JSON.parse(request.request.postData);
+      delete updateSetting.undo_version;
+      body = Buffer.from('{"ok":true}');
+    }
     else if (/^\/api\/admin\/mods\/\d+\/thread-updates$/.test(url.pathname)) {
       if (request.request.method === 'PUT') {
         savedUpdateSetting = JSON.parse(request.request.postData);
@@ -327,6 +332,9 @@ async function screenshot(name) {
   assert.deepEqual(savedUpdateSetting, {enabled: true, etag: 'initial-setting'});
   assert.equal(await evaluate("document.querySelector('#thread-updates-form [name=enabled]').checked"), true);
   assert(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), 'Thread update control overflows on mobile');
+  await evaluate("document.querySelector('#undo-thread-update button').click()");
+  await until("document.querySelector('#thread-updates-form') && !document.querySelector('#undo-thread-update')");
+  assert.deepEqual(undoRequest, {etag: 'saved-setting'});
   fixtureUser = {...fixtureUser, role: 'user'};
   await evaluate("refreshSession().then(() => render())");
   await until("Boolean(document.querySelector('.detail-header')) && !document.querySelector('[data-thread-updates]')");
