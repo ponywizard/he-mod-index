@@ -89,8 +89,10 @@ func TestAuditPipelinePublishesPreservesApprovalAndManualEdits(t *testing.T) {
 	if _, err = a.nextAuditJob(context.Background()); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("immediately requeued completed work", err)
 	}
-	if _, err = a.db.Exec(`UPDATE audit_jobs SET next_check_at=0 WHERE id=?`, j.ID); err != nil {
-		t.Fatal(err)
+	status(t, admin.request("POST", fmt.Sprintf("/api/admin/mods/%d/security-review", m.ID), map[string]int64{"revision": m.Revision}, nil), 200)
+	queued := readJSON[mod](t, admin.request("GET", modPath(m), nil, nil)).SecurityReview
+	if queued.State != "incomplete" || queued.Progress != "queued" || queued.Complete || queued.Reviewed != 0 {
+		t.Fatal("requeued report looked current or failed", queued)
 	}
 	previous := deps.Review
 	deps.Review = func(ctx context.Context, in auditInspection, c auditContext) (auditReport, error) {

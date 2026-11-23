@@ -894,7 +894,7 @@ held and cannot edit listings. Previously rejected paid outputs may yield a
 security report through offline revalidation when only metadata was invalid;
 original cache files and charged attempts are never overwritten or repeated.
 
-The index shows a linked ✅/⚠️/❓/🚩 icon in the post header. Detail pages keep
+The index shows a linked ✅/⚠️/⏳/❓/🚩 icon in the post header. Detail pages keep
 **Agent Security Review** collapsed beside Post history, above the image gallery.
 Hover/focus explains the icon. Direct review links open the disclosure. Findings,
 coverage, model, exact hashes and timestamps are visible inside; human approval

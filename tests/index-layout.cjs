@@ -49,6 +49,7 @@ const mods = [
   {id: 4, name: 'No image', author: 'Anonymous', short_description: 'No long description', description: '', thumbnail_url: '', rating: 4},
 ].map(m => ({user_id: 1, revision: 1, version: '1.2.0', game_version: '0.3.0-maredev', created_at: timestamp, updated_at: timestamp + m.id, approval: 'none', upvotes: 0, downvotes: 0, my_vote: 0, downloads: [{filename: 'mod.pck', url: 'https://example.org/mod.pck'}], image_url: m.thumbnail_url ? '/uploads/test.jpg' : '', ...m}));
 for (const m of mods) m.security_review = {state: ['no_findings', 'findings', 'incomplete', 'red_flag'][m.id - 1], complete: m.id === 1, total: 1, reviewed: 1};
+mods[2].security_review.progress = 'queued';
 const auditFixture = {summary: {state: 'findings', complete: false}, reports: [{version:'1.2.0', url:'https://example.org/mod.pck', current_release:true, fresh:true, sha256:'a'.repeat(64), checked_at:timestamp, reviewed_at:timestamp, model:'gpt-6.2-sol', reasoning:'xhigh', state:'findings', complete:false, summary:'A suspicious call.', scope:'Static review only.', issues:[{path:'native.dll',detail:'Opaque content remains.'}], findings:[{severity:'high',title:'Example finding',detail:'<img src=x onerror="window.unsafe=true">',evidence:[{path:'main.gd',line:2,quote:'<script>window.unsafe=true</script>'}]}]}]};
 auditFixture.reports[0].multi_pass = {source_passes:2,cross_file_completed:true,open_questions:['<img src=x onerror="window.unsafe=true"> Check host validation.']};
 auditFixture.reports[0].resolved_url = 'https://codeload.github.com/o/r/zip/' + 'a'.repeat(40);
@@ -137,6 +138,7 @@ async function screenshot(name) {
   assert.equal(await evaluate("document.querySelectorAll('.mod-image-cell .mod-name').length"), 0);
   assert.equal(await evaluate("document.querySelectorAll('.description-cell .mod-name').length"), 4);
   assert.equal(await evaluate("document.querySelector('thead button').dataset.sort"), 'name');
+  assert.equal(await evaluate("Array.from(document.querySelectorAll('.audit-icon')).find(el => el.pathname === '/mod/3').firstElementChild.textContent"), '⏳');
   const heights = await evaluate("[...document.querySelectorAll('[data-index-mod]')].map(row => row.getBoundingClientRect().height)");
   assert(Math.max(...heights) - Math.min(...heights) < 1, `Description changed row height: ${heights}`);
   assert(heights[0] < 180, `Collapsed rows are too tall: ${heights}`);
@@ -161,6 +163,7 @@ async function screenshot(name) {
   assert.equal(await evaluate("document.querySelector('[data-audit-recheck]')"), null);
   assert.equal(await evaluate("document.querySelector('.audit-coverage').open"), false);
   assert.match(await evaluate("document.querySelector('.audit-coverage > summary').textContent"), /Coverage details/);
+  assert.equal(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).icon"), '❓');
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).text"), /no model review/);
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'needs_download'}).text"), /direct package/);
   assert.equal(await evaluate("renderAuditReports({summary:{state:'incomplete',progress:'inspection_limit'},reports:[{version:'1',url:'https://example.org/mod.pck',state:'incomplete',model_reviewed:false,model:'gpt-6.2-sol',reviewed_at:0,issues:[],findings:[]}]}).includes('gpt-6.2-sol')"), false);

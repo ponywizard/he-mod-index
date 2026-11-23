@@ -46,16 +46,17 @@ function badge(m) {
   return `<span class="approval ${m.approval === 'stale' ? 'stale' : ''}" title="${esc(label)}" aria-label="${esc(label)}">✓</span>`;
 }
 function auditStatus(s = {}) {
+  if (s.state === 'incomplete' && s.progress === 'queued') return {icon: '⏳', text: 'Queued for an automated review.'};
   const states = {
     no_findings: ['✅', 'Completed static review: no findings in the inspected code.'],
     findings: ['⚠️', 'Automated review found concerns. Open the report for evidence.'],
     red_flag: ['🚩', 'Encrypted content or a serious security finding. Open the report.'],
-    incomplete: ['❓', 'Review queued, running, incomplete, or awaiting a fresh download check.'],
+    incomplete: ['❓', 'Review incomplete or awaiting a fresh download check.'],
     stale: ['❓', 'An earlier release was reviewed; this release needs a review.'],
     not_reviewed: ['❓', 'No automated security review published for this release.']
   };
   const progress = {
-    queued: 'Queued for an automated review.', running: 'Automated review is running.',
+    running: 'Automated review is running.',
     needs_download: 'A direct package or source download is needed.',
     download_failed: 'The download could not be fetched or resolved.',
     inspection_failed: 'Isolated inspection could not complete.',

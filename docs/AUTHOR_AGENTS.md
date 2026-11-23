@@ -64,7 +64,7 @@ Listings contain `id`, `name`, `version`, `game_version`, `short_description`,
 `security_review` contains `state`, `complete`, `checked_at`, `total`, `processed`,
 `reviewed` and `progress`. `processed` counts fresh completed download checks;
 `reviewed` counts those with validated model output. `progress` explains an
-incomplete state (`mixed` means downloads differ). Its states are `not_reviewed`, `incomplete`, `stale`, `no_findings`,
+incomplete state. The index shows ⏳ for `progress: "queued"`. A `mixed` value means downloads differ. Its states are `not_reviewed`, `incomplete`, `stale`, `no_findings`,
 `findings`, or `red_flag`. Findings can coexist with incomplete coverage.
 Imported listings may be unreviewed. Timestamps are Unix seconds. For imported
 listings, `created_at` is the earliest accepted source post date and `updated_at`

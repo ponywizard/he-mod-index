@@ -12,7 +12,8 @@ image gallery. Opening a direct review link expands that disclosure.
 | --- | --- |
 | ✅ | Automated static review completed with no findings in the inspected code. |
 | ⚠️ | Automated review found concerns. Open the report for evidence and coverage. |
-| ❓ | Not reviewed, queued, incomplete, or an earlier release was reviewed. Explain which in the tooltip. |
+| ⏳ | Queued for an automated review. |
+| ❓ | Not reviewed, running, incomplete, or an earlier release was reviewed. Explain which in the tooltip. |
 | 🚩 | Encrypted content or a serious security finding. Open the report before downloading. |
 
 Do not say “safe” or “approved.” The existing human approval check stays separate.
@@ -32,7 +33,7 @@ The collapsed summary is only the icon and **Agent Security Review**. Inside:
 
 Choose the icon from validated results and coverage, not model-written prose:
 encrypted or validated high/critical findings → 🚩; other findings → ⚠️;
-incomplete/missing/stale coverage → ❓; complete with no findings → ✅.
+queued → ⏳; other incomplete/missing/stale coverage → ❓; complete with no findings → ✅.
 For multiple downloads, a green release icon requires complete coverage of every
 current downloadable artifact. A stale report remains readable but cannot lend a
 green icon to a new revision. Same-URL replacements also need a freshly established

@@ -69,6 +69,7 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 		p.Summary = j.Error
 		return p
 	}
+	jobStatus := p.Status
 	var r auditReport
 	if json.Unmarshal([]byte(j.ReportJSON), &r) != nil || r.SHA256 != j.SHA256 || r.Error != "" || r.ValidationVersion != auditValidationVersion || (r.State != "red_flag" && r.State != "incomplete" && r.Result == nil) {
 		p.State = "incomplete"
@@ -119,8 +120,8 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 		p.Status = "stale"
 	}
 	if j.State != "done" {
-		p.Status = "download_failed"
-		p.Summary = "Earlier download check: " + p.Summary + " " + j.Error
+		p.Status = jobStatus
+		p.Summary = strings.TrimSpace("Earlier download check: " + p.Summary + " " + j.Error)
 	}
 	return p
 }
