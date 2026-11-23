@@ -48,7 +48,7 @@ func TestOverviewUsesPublishedHistoryAndKeepsSourceDates(t *testing.T) {
 	status(t, anonymous.request("GET", "/api/mods/999/history", nil, nil), 404)
 
 	calls := 0
-	overall := modOverview{"Adds fishing with a rod.", "Fish in ponds using a rod. Install in the mods directory. The rod animation is fixed."}
+	overall := modOverview{"Adds fishing to Home: Equestria.", "Fish in Home: Equestria ponds using a rod. Install in the mods directory. The rod animation is fixed."}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var request struct {
@@ -71,7 +71,8 @@ func TestOverviewUsesPublishedHistoryAndKeepsSourceDates(t *testing.T) {
 		} else if len(input.History) != 1 || input.History[0].PostID != held.PostID || input.Previous.Description != overall.Description {
 			t.Error("incremental synthesis lost overview", request.Input)
 		}
-		contents, _ := json.Marshal(overall)
+		echo := modOverview{strings.ReplaceAll(overall.ShortDescription, "Home: Equestria", "ONE Home: Equestria"), strings.ReplaceAll(overall.Description, "Home: Equestria", "ONE Home: Equestria")}
+		contents, _ := json.Marshal(echo)
 		json.NewEncoder(w).Encode(map[string]any{"status": "completed", "usage": map[string]int{"input_tokens": 100, "output_tokens": 100}, "output": []any{map[string]any{"content": []any{map[string]string{"type": "output_text", "text": string(contents)}}}}})
 	}))
 	defer server.Close()
