@@ -50,8 +50,8 @@
   networkless, read-only worker with no keys or database mounted. Encrypted
   content is immediately red-flagged; unsupported or omitted code is incomplete.
   Hash exact artifacts and retain attempt markers so crashes cannot silently
-  repeat paid reviews. Reuse the ingestion usage ledger and the $20 cumulative
-  cap; never reset spend or create an independent live audit budget.
+  repeat paid reviews. Reuse the ingestion usage ledger and the configured cumulative
+  cap ($38.50 in production); never reset spend or create an independent live audit budget.
 - Audit metadata uses current operator edits and accepted history as context.
   Apply editorial proposals automatically only for a complete, single-download
   review with no findings and a still-matching context fingerprint. Hold other
@@ -67,7 +67,7 @@
 - Security regression fixtures are inert inspection inputs; never execute them.
   Keep golden expectations outside model inputs and distinguish mock test results
   from paid model evaluations. Preserve failed reports and durable attempts across
-  reruns. Regression calls share the same ingestion ledger and cumulative $20 cap.
+  reruns. Regression calls share the same ingestion ledger and the original $20 pilot ceiling.
 - `audit multipass` is a dry-run pilot. Freeze source, listing context, chunk
   identities and request contracts; preserve durable per-pass attempts and failed
   output. Reserve the whole plan in the shared usage ledger before model calls,
@@ -78,7 +78,7 @@
   every paid pass and checking the current download's exact bytes. Preserve
   incomplete coverage, source citations, human approval and operator edits.
   For proven uncharged size-limit rejections it may run one new multi-pass call
-  per invocation, with at most $6 reserved per plan inside the shared $20 cap.
+  per invocation, with at most $6 reserved per plan inside the configured production cap.
   Continue only unattempted passes; failed or uncertain paid work stays held.
   Public text exports contain the same current-release evidence as the UI and
   exclude private context, account identifiers and billing records.
@@ -87,5 +87,5 @@
   stay outside. Preserve original/recovered/projected hashes, retain opaque-content
   issues, and reject stale paid-review evidence. Cache conversions and durable
   attempt markers per artifact/tool version. Use one persistent infrastructure
-  ledger with a $15 UTC-calendar-month ceiling, separate from the shared $20
+  ledger with a $15 UTC-calendar-month ceiling, separate from the shared
   OpenAI cap; reserve before requests and never auto-refund uncertain attempts.

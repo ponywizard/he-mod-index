@@ -492,8 +492,8 @@ or signal connections in that recovered output. The four compiled textures remai
 outside this test. This result is not a model audit or a full-package clearance.
 
 For deployment, use a separate worker with KVM access rather than competing with
-the small web server for RAM. Keep API calls and the existing cumulative $20
-ledger outside the guest. This experiment does not authorize paid audit retries.
+the small web server for RAM. Keep API calls and the shared usage ledger
+outside the guest. This experiment does not authorize paid audit retries.
 
 ## Modal scene recovery experiment
 
@@ -533,7 +533,7 @@ increase as delayed metering arrives; the runner requests the current hour as a
 provisional full bucket, and workspace billing may lag further. Per-sandbox statistics are unavailable on some
 workspaces, so the runner also uses tagged aggregate sandbox costs. Empty reports
 are never interpreted as zero cost. Reported usage is before credit adjustments;
-the $20 ingestion/audit cap controls OpenAI, not Modal infrastructure billing.
+the shared ingestion/audit cap controls OpenAI, not Modal infrastructure billing.
 
 ## Integrated Modal recovery
 
@@ -566,7 +566,7 @@ and image-build attempts remain recorded and require operator investigation befo
 an explicit retry; polling must never delete these markers.
 
 The operator-approved Modal ceiling is **$15 per UTC calendar month**, separate
-from the **$20 cumulative OpenAI ceiling**. Before paid operations, the durable
+from the production OpenAI ceiling. Before paid operations, the durable
 infrastructure ledger conservatively reserves $0.10 per converter-image build and
 $0.01 per sandbox. Reservations remain charged against this application limit;
 delayed provider metering never causes automatic refunds. These are application
@@ -665,8 +665,7 @@ structural limits and encrypted packages stop before model calls; encrypted
 content is reported as a red flag. Ordinary single-pass limits are unchanged.
 The pilot permits at most sixteen source passes plus a final cross-file pass, using
 Sol xhigh with a 24,000-token output ceiling. `--allowance` bounds the full plan's
-reservation, not a separate budget: all calls still use the existing cumulative
-$20 ingestion/audit ledger. The entire worst-case allowance is held before the
+reservation. All calls use the shared ingestion/audit ledger. The entire worst-case allowance is held before the
 first model call. Each dispatch atomically moves its share into a normal usage
 row. Terminal completion/failure releases only undispatched balance; uncertain
 dispatched calls retain their reservation.
@@ -745,7 +744,7 @@ model calls. A changed file hash cannot inherit the earlier report. Multi-pass
 coverage remains incomplete, and publication changes neither human approval nor
 listing copy. When the ordinary review stops at a proven uncharged size limit,
 the worker can also start a bounded multi-pass plan: at most $6 reserved within
-the shared $20 cap, and one new model call per worker invocation. Unfinished
+the configured shared cap, and one new model call per worker invocation. Unfinished
 plans return to the queue; the next invocation checks the download bytes again
 and resumes only unattempted work. Paid single-pass failures are not retried by
 this mechanism. Oversized plans, exhausted budgets and failed/uncertain attempts
@@ -870,7 +869,16 @@ DATA_DIR=/path/to/existing/data ./he-mod-index audit process --limit 1 --budget 
   --modal-env /path/to/private-modal.env
 ```
 
-The worker uses the same ingestion usage ledger and **$20 cumulative OpenAI cap**.
+Production ingestion and the automatic audit worker share one lifetime ledger.
+Both services read `INGEST_BUDGET_USD`. The approved production ceiling is
+**$38.50**, and the automatic worker defaults to $20 when the variable is absent.
+A ceiling change preserves every settled charge and outstanding reservation.
+The automatic worker can reserve up to $6 per download. After a budget increase,
+an operator can prepare an exact artifact with `audit multipass --prepare-only`
+and run `audit process --queue-funded-plan SHA256`. This queues a current,
+previously size-blocked release only when its budget failure is identifiable,
+its plan is funded and there is no prior multi-pass reservation or attempt.
+The worker checks the downloaded bytes again before dispatch.
 Modal's existing persistent cache/ledger retains the **$15 UTC-month cap**. Reuse
 the same production recovery cache; do not run a separate local live ledger after
 moving it to the server. One audit worker runs at a time under its own lock.
@@ -884,8 +892,8 @@ Otherwise the resolver peels the release tag to an exact commit and downloads
 that commit’s source ZIP. These reports are explicitly source-only: release
 binaries, external dependencies and separately distributed components remain
 unverified. They cannot earn green coverage or automatically change listing copy.
-The automatic worker can reserve up to $6 per plan. Larger source repositories
-need an explicitly sized CLI pilot within the same $20 cumulative cap. Resolution preserves the listed URL, records the chosen
+Larger source repositories can use an explicitly sized CLI pilot within
+the shared ledger. Resolution preserves the listed URL, records the chosen
 download URL in the report, and retains public-IP pinning through redirects.
 Raw Python joins GDScript as a supported direct source format. No code is executed.
 An interrupted/failed paid attempt is not automatically repeated for identical

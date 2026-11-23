@@ -99,8 +99,9 @@ def main():
     operator = pwd.getpwnam("nak")
     raw_env = read_regular(Path("/etc/he-mod-index.env"), 1 << 20)
     config = env_values(raw_env)
-    if decimal.Decimal(config.get("INGEST_BUDGET_USD", "0")) != 20:
-        raise RuntimeError("Expected the existing $20 cap; configuration was not changed")
+    production_cap = decimal.Decimal(config.get("INGEST_BUDGET_USD", "0"))
+    if production_cap not in (decimal.Decimal("20"), decimal.Decimal("38.50")):
+        raise RuntimeError("Expected the configured production cap; configuration was not changed")
     env = {"PATH": "/usr/bin:/bin", "DATA_DIR": "/srv/he-mod-index/data"}
     for key in ("OPENAI_KEY", "OPENAI_API_KEY"):
         if config.get(key):
@@ -215,7 +216,7 @@ def main():
                "shared_spent_or_reserved_usd": after / 1e6,
                "shared_change_since_start_usd": (after - budget["starting_micros"]) / 1e6,
                "pilot_cumulative_ceiling_usd": budget["ceiling_micros"] / 1e6,
-               "application_cap_usd": 20,
+               "application_cap_usd": float(production_cap),
                "configuration_preserved": read_regular(Path("/etc/he-mod-index.env"), 1 << 20) == raw_env,
                "listings_changed": False, "public_badges_changed": False}
     if comparison_model:
@@ -248,8 +249,9 @@ def run_regression(bundle, manifest, blobs, check_only):
     service, operator = pwd.getpwnam("he-mod-index"), pwd.getpwnam("nak")
     raw_env = read_regular(Path("/etc/he-mod-index.env"), 1 << 20)
     config = env_values(raw_env)
-    if decimal.Decimal(config.get("INGEST_BUDGET_USD", "0")) != 20:
-        raise RuntimeError("Expected the existing $20 cap; no configuration was changed")
+    production_cap = decimal.Decimal(config.get("INGEST_BUDGET_USD", "0"))
+    if production_cap not in (decimal.Decimal("20"), decimal.Decimal("38.50")):
+        raise RuntimeError("Expected the configured production cap; no configuration was changed")
     env = {"PATH": "/usr/bin:/bin", "DATA_DIR": "/srv/he-mod-index/data"}
     for key in ("OPENAI_KEY", "OPENAI_API_KEY"):
         if config.get(key):
@@ -310,7 +312,7 @@ def run_regression(bundle, manifest, blobs, check_only):
            "shared_spent_or_reserved_usd": after / 1e6,
            "shared_change_since_start_usd": (after - before) / 1e6,
            "regression_cumulative_ceiling_usd": budget["ceiling_micros"] / 1e6,
-           "application_cap_usd": 20,
+           "application_cap_usd": float(production_cap),
            "configuration_preserved": read_regular(Path("/etc/he-mod-index.env"), 1 << 20) == raw_env,
            "listings_changed": False, "public_badges_changed": False, "modal_jobs": 0}
     write_atomic(export / "run.json", json.dumps(run, indent=2).encode(), operator.pw_uid, operator.pw_gid, 0o600)

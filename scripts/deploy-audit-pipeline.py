@@ -164,8 +164,9 @@ def main():
         key, sep, value = line.strip().removeprefix("export ").partition("=")
         if sep:
             values[key.strip()] = value.strip().strip("\"'")
-    if decimal.Decimal(values.get("INGEST_BUDGET_USD", "0")) != 20:
-        raise RuntimeError("Expected existing $20 cap; configuration was not changed")
+    ceiling = decimal.Decimal(values.get("INGEST_BUDGET_USD", "0"))
+    if not ceiling.is_finite() or not 0 < ceiling <= decimal.Decimal("38.50"):
+        raise RuntimeError("Expected a positive configured OpenAI cap at or below $38.50")
     account = pwd.getpwnam("he-mod-index")
     if options.repair_locks:
         with service_lock(data / "ingest.lock", account), service_lock(data / "audit-pipeline.lock", account):
@@ -294,7 +295,7 @@ def main():
         print(json.dumps({"revision": manifest["revision"], "backup": str(backup),
                           "schema_version": after["schema_version"], "integrity": after["integrity"],
                           "configuration_preserved": True, "local_health": "ok", "public_health": "ok",
-                          "audit_timer": "active", "openai_cap_usd": 20, "modal_monthly_cap_usd": 15}, indent=2), flush=True)
+                          "audit_timer": "active", "openai_cap_usd": float(ceiling), "modal_monthly_cap_usd": 15}, indent=2), flush=True)
     except Exception:
         if modified and not started:
             for suffix in ("", "-wal", "-shm"):

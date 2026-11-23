@@ -114,8 +114,9 @@ def main():
     config_path = Path("/etc/he-mod-index.env")
     config_bytes = read_regular(config_path, 1 << 20)
     config = values(config_bytes)
-    if decimal.Decimal(config.get("INGEST_BUDGET_USD", "0")) != 20:
-        raise RuntimeError("Expected the existing $20 cumulative cap")
+    production_cap = decimal.Decimal(config.get("INGEST_BUDGET_USD", "0"))
+    if production_cap not in (decimal.Decimal("20"), decimal.Decimal("38.50")):
+        raise RuntimeError("Expected the configured production cap")
     work = Path("/srv/he-mod-index/audit-pilot") / pilot["work"]
     work.mkdir(mode=0o750, parents=True, exist_ok=True)
     os.chown(work, 0, service.pw_gid)
@@ -202,7 +203,7 @@ def main():
                "shared_spent_or_reserved_usd": after / 1_000_000,
                "shared_change_since_start_usd": (after - before) / 1_000_000,
                "configuration_preserved": read_regular(config_path, 1 << 20) == config_bytes,
-               "application_cap_usd": 20, "modal_monthly_cap_usd": 15,
+               "application_cap_usd": float(production_cap), "modal_monthly_cap_usd": 15,
                "listings_changed_by_pilot": False, "public_badges_changed_by_pilot": False}
     save(export / "run.json", json.dumps(summary, indent=2).encode(), operator.pw_uid, operator.pw_gid, 0o600)
     print(json.dumps(summary, indent=2), flush=True)

@@ -6,8 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 )
+
+// The production poller and audit worker read the same operator ceiling.
+const maxProductionAuditUSD = 38.50
+const automaticPlanUSD = 6
+
+func productionAuditCeiling() (float64, error) {
+	ceiling, err := strconv.ParseFloat(env("INGEST_BUDGET_USD", "20"), 64)
+	if err != nil || math.IsNaN(ceiling) || ceiling <= 0 || ceiling > maxProductionAuditUSD {
+		return 0, fmt.Errorf("INGEST_BUDGET_USD must be positive and at most $%.2f for production audits", maxProductionAuditUSD)
+	}
+	return ceiling, nil
+}
 
 // Held future calls and dispatched calls share ingest_usage. Transferring a
 // reservation is atomic: neither a double charge nor a gap can admit overspend.

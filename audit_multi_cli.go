@@ -99,6 +99,10 @@ func recoverAuditMulti(ctx context.Context, bundle auditResourceInspection, data
 }
 
 func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
+	ceiling, err := productionAuditCeiling()
+	if err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("audit multipass", flag.ContinueOnError)
 	fs.SetOutput(out)
 	file := fs.String("file", "", "bounded local package")
@@ -110,7 +114,7 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	resumeWide := fs.Bool("resume-wide-final", false, "reuse all paid source passes for one bounded larger final synthesis")
 	prepare := fs.Bool("prepare-only", false, "freeze plan without OpenAI calls or reservation")
 	allowance := fs.Float64("allowance", 4, "maximum full-plan reservation, within cumulative cap")
-	budget := fs.Float64("budget", 20, "existing cumulative shared cap, at most $20")
+	budget := fs.Float64("budget", min(20, ceiling), "cumulative budget within the configured shared ceiling")
 	steps := fs.Int("steps", 0, "maximum new calls this invocation (0 runs to completion)")
 	envFile := fs.String("env-file", "", "OpenAI key file")
 	recoverScenes := fs.Bool("recover-scenes", false, "recover scenes using the shared Modal cache/ledger")
@@ -121,8 +125,8 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || *file == "" || (*modID <= 0) == (*contextFile == "") || *steps < 0 || *resumeCase && *resumeOverflow || math.IsNaN(*allowance) || math.IsNaN(*budget) || *allowance <= 0 || *allowance > 20 || *budget <= 0 || *budget > 20 {
-		return errors.New("multipass requires --file and either --mod/--url or --context; finite caps <=$20")
+	if fs.NArg() != 0 || *file == "" || (*modID <= 0) == (*contextFile == "") || *steps < 0 || *resumeCase && *resumeOverflow || math.IsNaN(*allowance) || math.IsNaN(*budget) || *allowance <= 0 || *allowance > 20 || *budget <= 0 || *budget > ceiling {
+		return errors.New("multipass requires --file and either --mod/--url or --context; allowance at most $20 and budget within the configured shared ceiling")
 	}
 	if *resumeWide && (*resumeCase || *resumeOverflow) {
 		return errors.New("choose only one continuation mode")

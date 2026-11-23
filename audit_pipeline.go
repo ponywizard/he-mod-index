@@ -462,11 +462,16 @@ func adoptAuditPilot(dir, cache, hash string) error {
 }
 
 func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
+	ceiling, err := productionAuditCeiling()
+	if err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("audit process", flag.ContinueOnError)
 	fs.SetOutput(out)
 	limit := fs.Int("limit", 1, "maximum downloads checked this invocation")
 	queueOnly := fs.Bool("queue-only", false, "discover releases without downloads or model calls")
-	budget := fs.Float64("budget", 20, "shared cumulative OpenAI ceiling, at most $20")
+	retryPlan := fs.String("queue-funded-plan", "", "queue an unattempted budget-blocked multi-pass plan by artifact SHA-256")
+	budget := fs.Float64("budget", ceiling, "cumulative OpenAI budget within INGEST_BUDGET_USD")
 	python := fs.String("python", env("AUDIT_PYTHON", "python3"), "Python with pinned Modal SDK")
 	bridge := fs.String("bridge", env("AUDIT_MODAL_BRIDGE", "scripts/modal-recovery.py"), "trusted recovery controller")
 	gdre := fs.String("gdre-zip", os.Getenv("AUDIT_GDRE_ZIP"), "pinned GDRE ZIP; empty disables recovery")
@@ -474,7 +479,7 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || *limit < 1 || *limit > 20 || math.IsNaN(*budget) || math.IsInf(*budget, 0) || *budget <= 0 || *budget > 20 {
+	if fs.NArg() != 0 || *limit < 1 || *limit > 20 || math.IsNaN(*budget) || math.IsInf(*budget, 0) || *budget <= 0 || *budget > ceiling || (*retryPlan != "" && *queueOnly) {
 		return errors.New("invalid audit process flags or cap")
 	}
 	dir := env("DATA_DIR", "data")
@@ -489,6 +494,9 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer unlock()
+	if *retryPlan != "" {
+		return a.queueFundedAuditPlan(ctx, *retryPlan, int64(math.Floor(*budget*1e6)), out)
+	}
 	if err = a.queueAudits(ctx); err != nil {
 		return err
 	}
@@ -524,7 +532,7 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	}
 	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload, CachedReview: a.completedMultiReview}
 	deps.MultiStep = func(ctx context.Context, file string, current auditContext) (auditMultiReport, error) {
-		args := []string{"--file", file, "--mod", fmt.Sprint(current.ModID), "--url", current.ArtifactURL, "--budget", fmt.Sprintf("%.6f", *budget), "--allowance", "6", "--steps", "1"}
+		args := []string{"--file", file, "--mod", fmt.Sprint(current.ModID), "--url", current.ArtifactURL, "--budget", fmt.Sprintf("%.6f", *budget), "--allowance", fmt.Sprint(automaticPlanUSD), "--steps", "1"}
 		if *gdre != "" {
 			args = append(args, "--recover-scenes", "--python", *python, "--bridge", *bridge, "--gdre-zip", *gdre, "--modal-env-file", *modalEnv)
 		}
