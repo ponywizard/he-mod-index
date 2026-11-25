@@ -368,7 +368,7 @@ async function detailPage(id, current) {
   wireGallery(images, m.name);
   wireSecurityReview(m);
   if (updates) {
-    view.querySelector('.actions').insertAdjacentHTML('beforeend', `<a href="/admin?keep=${m.id}#merge-listings" data-nav>Merge listings</a>`);
+    view.querySelector('.actions').insertAdjacentHTML('beforeend', `<a href="/admin?keep=${m.id}#merge-listings" data-nav>Merge listings</a><a href="/admin?patch=${m.id}#patch-dependencies" data-nav>Add patch dependency</a>`);
     view.querySelector('.detail-meta').insertAdjacentHTML('afterend', '<div data-thread-updates></div>');
     wireThreadUpdates(m.id, updates);
   }
@@ -443,28 +443,66 @@ function importCard(c, allMods) {
     <p class="muted" data-import-help hidden>Add to history keeps the current release and cover. Update listing replaces release details.</p>
   </section>`;
 }
-function patchReview(matches) {
-  if (!matches.length) return '';
-  function card(m) {
-    const listing = x => `<a href="/mod/${x.id}" data-nav>${esc(x.name)}</a>`;
-    const button = (state, label) => `<button data-patch-decision="${state}">${label}</button>`;
-    const decided = m.state === 'confirmed' ? 'Linked' : 'Dismissed';
-    return `<section class="panel" data-patch="${m.patch.id}" data-base="${m.base.id}" data-etag="${esc(m.etag)}">
-      <h3>${listing(m.patch)} requires ${listing(m.base)}</h3>
-      <p>The patch manifest names <code>${esc(m.base.package)}</code> version ${esc(m.base.version)}. The base package declares the same ID and version.</p>
-      <div class="actions">${m.state === 'pending' ? '' : `<span>${decided}</span>`}${m.state === 'confirmed' ? '' : button('confirmed', 'Link listings')}${m.state === 'dismissed' ? '' : button('dismissed', m.state === 'confirmed' ? 'Remove link' : 'Dismiss')}</div>
-    </section>`;
-  }
+function listingOptions(listings) {
+  return '<option value="">Choose a listing</option>' + listings.map(m =>
+    `<option value="${m.id}">#${m.id} · ${esc(m.name)} · ${esc(m.version)}</option>`).join('');
+}
+function excludeSameListing(first, second) {
+  for (const o of first.options) o.disabled = Boolean(o.value && o.value === second.value);
+  for (const o of second.options) o.disabled = Boolean(o.value && o.value === first.value);
+}
+function patchCard(m) {
+  const listing = x => `<a href="/mod/${x.id}" data-nav>#${x.id} · ${esc(x.name)} · ${esc(x.version)}</a>`;
+  const button = (state, label) => `<button type="button" data-patch-decision="${state}">${label}</button>`;
+  const status = {confirmed:'Linked', dismissed:'Dismissed'}[m.state];
+  const evidence = m.manual
+    ? (m.state === 'pending' ? 'Release or download evidence changed. Review this dependency again.' : 'Manual dependency for these releases.')
+    : `The patch manifest names <code>${esc(m.base.package)}</code> version ${esc(m.base.version)}. The base package declares the same ID and version.`;
+  return `<section class="panel" data-patch="${m.patch.id}" data-base="${m.base.id}" data-etag="${esc(m.etag)}">
+    <h3>${listing(m.patch)} requires ${listing(m.base)}</h3><p>${evidence}</p>
+    <div class="actions">${status ? `<span>${status}</span>` : ''}
+      ${m.state === 'confirmed' ? '' : button('confirmed', m.manual ? 'Add dependency' : 'Link listings')}
+      ${m.state === 'dismissed' || m.state === 'unlinked' ? '' : button('dismissed', m.manual || m.state === 'confirmed' ? 'Remove link' : 'Dismiss')}
+    </div></section>`;
+}
+function patchReview(matches, listings) {
   const pending = matches.filter(m => m.state === 'pending'), reviewed = matches.filter(m => m.state !== 'pending');
-  return `<h3 class="section-title">Patch dependencies</h3>${pending.map(card).join('')}${reviewed.length ? `<details><summary>Reviewed links (${reviewed.length})</summary>${reviewed.map(card).join('')}</details>` : ''}`;
+  const options = listingOptions(listings);
+  return `<section id="patch-dependencies"><h3 class="section-title">Patch dependencies</h3>
+    <div class="panel"><div class="fields listing-pair" id="patch-picker">
+      <label>Patch listing<select name="patch">${options}</select></label>
+      <label>Required base mod<select name="base">${options}</select></label>
+    </div></div><div data-patch-preview aria-live="polite"></div>
+    ${pending.map(patchCard).join('')}${reviewed.length ? `<details><summary>Reviewed links (${reviewed.length})</summary>${reviewed.map(patchCard).join('')}</details>` : ''}</section>`;
+}
+function wirePatchPicker() {
+  const picker = view.querySelector('#patch-picker'), preview = view.querySelector('[data-patch-preview]');
+  const patch = picker.querySelector('[name=patch]'), base = picker.querySelector('[name=base]');
+  async function showPair() {
+    excludeSameListing(patch, base);
+    preview.replaceChildren();
+    const patchID = patch.value, baseID = base.value;
+    if (!patchID || !baseID) return;
+    const current = () => picker.isConnected && patch.value === patchID && base.value === baseID;
+    try {
+      const match = await api(`/api/admin/patch-links/${patchID}/${baseID}`);
+      if (current()) preview.innerHTML = patchCard(match);
+    } catch (error) {if (current()) preview.textContent = error.message;}
+  }
+  const query = new URLSearchParams(location.search);
+  patch.value = query.get('patch') || '';
+  base.value = query.get('base') || '';
+  if (base.value === patch.value) base.value = '';
+  picker.addEventListener('change', showPair);
+  showPair();
+  if (location.hash === '#patch-dependencies') picker.scrollIntoView({block:'center'});
 }
 function wireModMerge(listings) {
-  const options = '<option value="">Choose a listing</option>' + listings.map(m =>
-    `<option value="${m.id}">#${m.id} · ${esc(m.name)} · ${esc(m.version)}</option>`).join('');
+  const options = listingOptions(listings);
   view.querySelector('h2').insertAdjacentHTML('afterend', `<section class="panel" id="merge-listings">
     <h3>Merge listings</h3>
     <form id="merge-form">
-      <div class="fields">
+      <div class="fields listing-pair">
         <label>Listing to keep<select name="keep" required>${options}</select></label>
         <label>Duplicate to retire<select name="duplicate" required>${options}</select></label>
       </div>
@@ -479,8 +517,7 @@ function wireModMerge(listings) {
     reviewed = null;
     preview.replaceChildren();
     button.textContent = 'Preview merge';
-    for (const o of duplicate.options) o.disabled = Boolean(o.value && o.value === keep.value);
-    for (const o of keep.options) o.disabled = Boolean(o.value && o.value === duplicate.value);
+    excludeSameListing(keep, duplicate);
   }
   const query = new URLSearchParams(location.search);
   keep.value = query.get('keep') || '';
@@ -520,8 +557,9 @@ async function adminPage(current) {
   const [users, allMods, imports, importErrors, patches] = await Promise.all([api('/api/admin/users'), api('/api/mods'), api('/api/admin/imports'), api('/api/admin/import-errors'), api('/api/admin/patch-links')]); if (current !== routeVersion) return;
   const usernames = new Map(users.map(u => [u.id, u.username]));
   const listingChoices = [...allMods].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
-  view.innerHTML = `<h2>Admin</h2>${patchReview(patches)}${importErrors.length ? `<h3 class="section-title">Import errors</h3>${importErrors.map(p => `<section class="panel"><p>${link(p.source.url, `Post ${p.id}`)} · ${esc(p.reason)}</p><button data-import-retry="${p.id}">Retry next poll</button> <button class="link-button danger" data-import-dismiss="${p.id}">Dismiss</button></section>`).join('')}` : ''}<h3 class="section-title">Pending imports</h3><p class="muted">Accept posts for the index here. Release approval is managed separately.</p>${imports.map(c => importCard(c, listingChoices)).join('') || '<p>No pending imports.</p>'}<h3 class="section-title">Users</h3><div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Registered</th><th>Mods</th><th>Votes</th><th></th></tr></thead><tbody>${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td class="date">${date(u.created_at)}</td><td>${u.mods}</td><td>${u.votes}</td><td>${u.id !== session.user.id ? `<button class="link-button danger" data-delete-user="${u.id}" data-name="${esc(u.username)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div><h3 class="section-title">Mods</h3><div class="scroll"><table><thead><tr><th>Name</th><th>Author</th><th></th></tr></thead><tbody>${allMods.map(m => `<tr><td><a href="/mod/${m.id}" data-nav>${esc(m.name)}</a></td><td>${esc(usernames.get(m.user_id) || m.author)}</td><td><button class="link-button danger" data-delete-mod="${m.id}">Remove</button></td></tr>`).join('') || '<tr><td colspan="3">No mods.</td></tr>'}</tbody></table></div>`;
+  view.innerHTML = `<h2>Admin</h2>${patchReview(patches, listingChoices)}${importErrors.length ? `<h3 class="section-title">Import errors</h3>${importErrors.map(p => `<section class="panel"><p>${link(p.source.url, `Post ${p.id}`)} · ${esc(p.reason)}</p><button data-import-retry="${p.id}">Retry next poll</button> <button class="link-button danger" data-import-dismiss="${p.id}">Dismiss</button></section>`).join('')}` : ''}<h3 class="section-title">Pending imports</h3><p class="muted">Accept posts for the index here. Release approval is managed separately.</p>${imports.map(c => importCard(c, listingChoices)).join('') || '<p>No pending imports.</p>'}<h3 class="section-title">Users</h3><div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Registered</th><th>Mods</th><th>Votes</th><th></th></tr></thead><tbody>${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td class="date">${date(u.created_at)}</td><td>${u.mods}</td><td>${u.votes}</td><td>${u.id !== session.user.id ? `<button class="link-button danger" data-delete-user="${u.id}" data-name="${esc(u.username)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div><h3 class="section-title">Mods</h3><div class="scroll"><table><thead><tr><th>Name</th><th>Author</th><th></th></tr></thead><tbody>${allMods.map(m => `<tr><td><a href="/mod/${m.id}" data-nav>${esc(m.name)}</a></td><td>${esc(usernames.get(m.user_id) || m.author)}</td><td><button class="link-button danger" data-delete-mod="${m.id}">Remove</button></td></tr>`).join('') || '<tr><td colspan="3">No mods.</td></tr>'}</tbody></table></div>`;
   wireModMerge(listingChoices);
+  wirePatchPicker();
   wireImportFilters(listingChoices);
 }
 async function render() {
@@ -593,6 +631,8 @@ document.addEventListener('click', async event => {
       const card = button.closest('[data-patch]');
       await api('/api/admin/patch-links', {method: 'PUT', body: {patch_id: Number(card.dataset.patch), base_id: Number(card.dataset.base), state: button.dataset.patchDecision, etag: card.dataset.etag}});
       await render();
+      const feedback = button.textContent === 'Dismiss' ? 'Patch suggestion dismissed.' : 'Patch dependency removed.';
+      notice(button.dataset.patchDecision === 'confirmed' ? 'Patch dependency linked.' : feedback, true);
     }
     if (button.dataset.importRetry || button.dataset.importDismiss) {
       button.disabled = true;

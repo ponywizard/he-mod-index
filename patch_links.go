@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
 // Only the game manifest at its install path identifies a package. A ZIP may
@@ -94,6 +96,7 @@ type patchListing struct {
 type patchMatch struct {
 	Patch    patchListing `json:"patch"`
 	Base     patchListing `json:"base"`
+	Manual   bool         `json:"manual,omitempty"`
 	State    string       `json:"state"`
 	ETag     string       `json:"etag"`
 	evidence string
@@ -115,24 +118,42 @@ WITH current_files AS (
 ), providers AS (
  SELECT patch_manifest->>'id' package,patch_manifest->>'version' version,min(id) listing
  FROM current_files GROUP BY package,version HAVING count(DISTINCT id)=1
+), manifest_matches AS (
+ SELECT p.id patch_id,b.id base_id,p.manifest->>'id' patch_package,p.manifest->>'version' patch_version,
+        t.key base_package,t.value base_version,
+        json_array(p.id,p.revision,p.hashes,p.manifest,b.id,b.revision,b.hashes,b.manifest) evidence
+ FROM packages p JOIN json_each(p.manifest,'$.patches') t
+ JOIN providers owner ON owner.package=t.key AND owner.version=t.value
+ JOIN packages b ON b.id=owner.listing AND b.id<>p.id
+), pairs(patch_id,base_id) AS (
+ SELECT patch_id,base_id FROM manifest_matches
+ UNION SELECT patch_id,base_id FROM mod_patch_decisions WHERE evidence GLOB 'manual:*'
+ UNION SELECT ?1,?2 WHERE ?2>0
+), releases AS NOT MATERIALIZED (
+ SELECT m.id,m.name,m.version,m.revision,(
+   SELECT json_group_array(json_array(j.url,j.sha256) ORDER BY j.url)
+   FROM audit_jobs j WHERE j.mod_id=m.id AND j.revision=m.revision AND j.sha256<>''
+   AND EXISTS (SELECT 1 FROM json_each(m.downloads_json) WHERE value->>'url'=j.url)
+ ) hashes FROM mods m
 )
-SELECT p.id,p.name,p.manifest->>'id',p.manifest->>'version',
-       b.id,b.name,t.key,t.value,
-       json_array(p.id,p.revision,p.hashes,p.manifest,b.id,b.revision,b.hashes,b.manifest),
+SELECT p.id,p.name,coalesce(s.patch_package,''),coalesce(s.patch_version,p.version),
+       b.id,b.name,coalesce(s.base_package,''),coalesce(s.base_version,b.version),
+       s.evidence IS NULL,
+       coalesce(s.evidence,json_array(p.id,p.revision,p.hashes,b.id,b.revision,b.hashes)),
        coalesce(d.evidence,''),coalesce(d.state,'pending')
-FROM packages p JOIN json_each(p.manifest,'$.patches') t
-JOIN providers owner ON owner.package=t.key AND owner.version=t.value
-JOIN packages b ON b.id=owner.listing AND b.id<>p.id
+FROM pairs k JOIN releases p ON p.id=k.patch_id JOIN releases b ON b.id=k.base_id
 LEFT JOIN mod_patch_decisions d ON d.patch_id=p.id AND d.base_id=b.id
-WHERE (?1=0 OR p.id=?1 OR b.id=?1)
+LEFT JOIN manifest_matches s ON s.patch_id=p.id AND s.base_id=b.id
+ AND coalesce(d.evidence,'') NOT GLOB 'manual:*'
+WHERE (?1=0 OR p.id=?1 OR b.id=?1) AND (?2=0 OR (p.id=?1 AND b.id=?2))
 ORDER BY p.name,p.id,b.name,b.id`
 
 type patchReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func readPatchMatches(ctx context.Context, db patchReader, id int64) ([]patchMatch, error) {
-	rows, err := db.QueryContext(ctx, patchMatchesSQL, id)
+func readPatchMatches(ctx context.Context, db patchReader, id, baseID int64) ([]patchMatch, error) {
+	rows, err := db.QueryContext(ctx, patchMatchesSQL, id, baseID)
 	if err != nil {
 		return nil, err
 	}
@@ -141,11 +162,18 @@ func readPatchMatches(ctx context.Context, db patchReader, id int64) ([]patchMat
 	for rows.Next() {
 		var m patchMatch
 		var evidence, decided string
-		if err = rows.Scan(&m.Patch.ID, &m.Patch.Name, &m.Patch.Package, &m.Patch.Version, &m.Base.ID, &m.Base.Name, &m.Base.Package, &m.Base.Version, &evidence, &decided, &m.State); err != nil {
+		if err = rows.Scan(&m.Patch.ID, &m.Patch.Name, &m.Patch.Package, &m.Patch.Version, &m.Base.ID, &m.Base.Name, &m.Base.Package, &m.Base.Version, &m.Manual, &evidence, &decided, &m.State); err != nil {
 			return nil, err
 		}
 		m.evidence = digest(evidence)
-		if decided != m.evidence {
+		// Existing manifest decisions use the bare digest. The prefix records
+		// a manually selected pair even when neither package has a manifest.
+		if m.Manual {
+			m.evidence = "manual:" + m.evidence
+		}
+		if m.Manual && !strings.HasPrefix(decided, "manual:") {
+			m.State = "unlinked"
+		} else if decided != m.evidence {
 			m.State = "pending"
 		}
 		m.ETag = digest(m.evidence + m.State)
@@ -158,11 +186,33 @@ func (a *app) getPatchSuggestions(w http.ResponseWriter, r *http.Request) error 
 	if _, err := a.admin(r); err != nil {
 		return err
 	}
-	matches, err := readPatchMatches(r.Context(), a.db, 0)
+	matches, err := readPatchMatches(r.Context(), a.db, 0, 0)
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, 200, matches)
+}
+
+func (a *app) previewPatchLink(w http.ResponseWriter, r *http.Request) error {
+	if _, err := a.admin(r); err != nil {
+		return err
+	}
+	patchID, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	baseID, err := strconv.ParseInt(r.PathValue("base"), 10, 64)
+	if err != nil || baseID < 1 || baseID == patchID {
+		return problem(400, "Choose a patch and a different base mod.")
+	}
+	matches, err := readPatchMatches(r.Context(), a.db, patchID, baseID)
+	if err != nil {
+		return err
+	}
+	if len(matches) == 0 {
+		return problem(404, "Patch or base listing no longer exists.")
+	}
+	return writeJSON(w, 200, matches[0])
 }
 
 func (a *app) decidePatchLink(w http.ResponseWriter, r *http.Request) error {
@@ -180,31 +230,34 @@ func (a *app) decidePatchLink(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if in.PatchID < 1 || in.BaseID < 1 || in.PatchID == in.BaseID || in.ETag == "" || in.State != "confirmed" && in.State != "dismissed" {
-		return problem(400, "Choose a patch suggestion and decision.")
+		return problem(400, "Choose a patch, a different base mod, and a decision.")
 	}
 	tx, err := a.beginWrite(i)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	matches, err := readPatchMatches(r.Context(), tx, in.PatchID)
+	matches, err := readPatchMatches(r.Context(), tx, in.PatchID, in.BaseID)
 	if err != nil {
 		return err
 	}
-	for _, m := range matches {
-		if m.Patch.ID != in.PatchID || m.Base.ID != in.BaseID || m.ETag != in.ETag {
-			continue
-		}
-		if _, err = tx.Exec(`INSERT INTO mod_patch_decisions(patch_id,base_id,evidence,state) VALUES(?,?,?,?)
-			ON CONFLICT(patch_id,base_id) DO UPDATE SET evidence=excluded.evidence,state=excluded.state`, in.PatchID, in.BaseID, m.evidence, in.State); err != nil {
-			return err
-		}
-		if err = tx.Commit(); err != nil {
-			return err
-		}
-		return writeJSON(w, 200, map[string]bool{"ok": true})
+	if len(matches) != 1 || matches[0].ETag != in.ETag {
+		return problem(409, "Patch evidence or decision changed. Reload to review it.")
 	}
-	return problem(409, "Patch evidence or decision changed. Reload to review it.")
+	m := matches[0]
+	if m.Manual && in.State == "dismissed" {
+		_, err = tx.Exec("DELETE FROM mod_patch_decisions WHERE patch_id=? AND base_id=? AND evidence GLOB 'manual:*'", in.PatchID, in.BaseID)
+	} else {
+		_, err = tx.Exec(`INSERT INTO mod_patch_decisions(patch_id,base_id,evidence,state) VALUES(?,?,?,?)
+			ON CONFLICT(patch_id,base_id) DO UPDATE SET evidence=excluded.evidence,state=excluded.state`, in.PatchID, in.BaseID, m.evidence, in.State)
+	}
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 type patchLink struct {
@@ -212,10 +265,11 @@ type patchLink struct {
 	Name     string `json:"name"`
 	Version  string `json:"version"`
 	Relation string `json:"relation"`
+	Manual   bool   `json:"manual,omitempty"`
 }
 
 func (a *app) confirmedPatchLinks(ctx context.Context, id int64) ([]patchLink, error) {
-	matches, err := readPatchMatches(ctx, a.db, id)
+	matches, err := readPatchMatches(ctx, a.db, id, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -223,9 +277,9 @@ func (a *app) confirmedPatchLinks(ctx context.Context, id int64) ([]patchLink, e
 	for _, m := range matches {
 		if m.State == "confirmed" {
 			if id == m.Patch.ID {
-				links = append(links, patchLink{m.Base.ID, m.Base.Name, m.Base.Version, "requires"})
+				links = append(links, patchLink{ID: m.Base.ID, Name: m.Base.Name, Version: m.Base.Version, Relation: "requires", Manual: m.Manual})
 			} else {
-				links = append(links, patchLink{m.Patch.ID, m.Patch.Name, m.Patch.Version, "available_patch"})
+				links = append(links, patchLink{ID: m.Patch.ID, Name: m.Patch.Name, Version: m.Patch.Version, Relation: "available_patch", Manual: m.Manual})
 			}
 		}
 	}

@@ -63,6 +63,8 @@ let fixtureUser = {id: 1, username: 'owner', role: 'user'};
 let pendingImport = true;
 const patchMatch = {patch: {id: 2, name: 'Lighter hair', package: 'hair', version: '1.1'}, base: {id: 1, name: 'NPC', package: 'npc', version: '1.0'}, state: 'pending', etag: 'initial-patch'};
 let patchDecision, confirmedMerge;
+let showManifestMatch = true;
+const manualPair = {patch: mods[0], base: mods[2], state: 'unlinked', manual: true, etag: 'manual-pair'};
 let publishedImport = null;
 let updateSetting = {enabled: false, has_source: true, paused: false, reason: 'Thread updates require manual review.', etag: 'initial-setting', undo_version: '1.1'};
 let savedUpdateSetting = null, undoRequest = null;
@@ -99,11 +101,18 @@ async function screenshot(name) {
     else if (url.pathname === '/api/admin/patch-links') {
       if (request.request.method === 'PUT') {
         patchDecision = JSON.parse(request.request.postData);
-        patchMatch.state = patchDecision.state;
-        mods[0].patch_links = [{id: 2, name: 'Lighter hair', version: '1.1', relation: 'available_patch'}];
+        if (patchDecision.etag === manualPair.etag) {
+          manualPair.state = patchDecision.state === 'confirmed' ? 'confirmed' : 'unlinked';
+        } else {
+          patchMatch.state = patchDecision.state;
+          mods[0].patch_links = [{id: 2, name: 'Lighter hair', version: '1.1', relation: 'available_patch'}];
+        }
       }
-      body = Buffer.from(JSON.stringify([patchMatch]));
+      const rows = showManifestMatch ? [patchMatch] : [];
+      if (manualPair.state === 'confirmed') rows.push(manualPair);
+      body = Buffer.from(JSON.stringify(rows));
     }
+    else if (url.pathname === '/api/admin/patch-links/1/3') body = Buffer.from(JSON.stringify(manualPair));
     else if (url.pathname === '/api/admin/mods/1/merge/2') {
       if (request.request.method === 'POST') {
         confirmedMerge = JSON.parse(request.request.postData);
@@ -344,6 +353,22 @@ async function screenshot(name) {
   await evaluate("document.querySelector('#undo-thread-update button').click()");
   await until("document.querySelector('#thread-updates-form') && !document.querySelector('#undo-thread-update')");
   assert.deepEqual(undoRequest, {etag: 'saved-setting'});
+  showManifestMatch = false;
+  await evaluate("document.querySelector('a[href*=patch-dependencies]').click()");
+  await until("document.querySelector('#patch-picker [name=patch]')?.value === '1'");
+  assert(await evaluate("document.querySelector('#patch-picker [name=base] option[value=\"1\"]').disabled"));
+  await evaluate("{const base = document.querySelector('#patch-picker [name=base]'); base.value = '3'; base.dispatchEvent(new Event('change', {bubbles:true}));}");
+  await until("document.querySelector('[data-patch-preview] button')?.textContent === 'Add dependency'");
+  assert.equal(manualPair.state, 'unlinked');
+  await evaluate("document.querySelector('[data-patch-preview] button').click()");
+  await until("Boolean(document.querySelector('details [data-patch-decision=dismissed]'))");
+  assert.deepEqual(patchDecision, {patch_id: 1, base_id: 3, state: 'confirmed', etag: 'manual-pair'});
+  await evaluate("document.querySelector('#patch-dependencies details').open = true; document.querySelector('details [data-patch-decision=dismissed]').click()");
+  await until("!document.querySelector('#patch-dependencies [data-patch]')");
+  assert.equal(manualPair.state, 'unlinked');
+  showManifestMatch = true;
+  await evaluate("navigate('/mod/1')");
+  await until("Boolean(document.querySelector('a[href*=merge-listings]'))");
   await evaluate("document.querySelector('a[href*=merge-listings]').click()");
   await until("document.querySelector('#merge-form [name=keep]')?.value === '1'");
   assert(await evaluate("document.querySelector('#merge-form [name=duplicate] option[value=\"1\"]').disabled"));
@@ -363,7 +388,7 @@ async function screenshot(name) {
   fixtureUser = {...fixtureUser, role: 'user'};
   await evaluate("refreshSession().then(() => render())");
   await until("Boolean(document.querySelector('.detail-header')) && !document.querySelector('[data-thread-updates]')");
-  assert.equal(await evaluate("document.querySelector('a[href*=merge-listings]')"), null);
+  assert.equal(await evaluate("document.querySelector('a[href*=merge-listings], a[href*=patch-dependencies]')"), null);
   fixtureUser = {...fixtureUser, role: 'admin'};
   // Numbered hrefs preserve full-catalog sorting/filtering and the current scroll offset.
   catalog = [...mods, ...Array.from({length: 19}, (_, n) => ({...mods[2], id: n + 5, name: `Paged mod ${String(n + 5).padStart(2, '0')}`, updated_at: timestamp + n + 5, description: 'Another catalog entry.'}))];

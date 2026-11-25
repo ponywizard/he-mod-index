@@ -130,6 +130,11 @@ choose their own admin/reviewer usernames in the wizard.
   eligible generated overviews for rebuilding. Votes already on the survivor
   win account or network conflicts. The duplicate’s security reports become
   historical evidence and its URL redirects to the survivor.
+- In **Admin → Patch dependencies**, choose the **Patch listing** and its
+  **Required base mod**, then select **Add dependency**. The same control on a mod
+  page preselects that listing as the patch. The patch shows **Requires** and the
+  base shows **Available patch** beside their downloads. Both remain separately
+  installable. Use **Reviewed links → Remove link** to unlink them.
 - Admins can edit/remove any mod and remove other users in the web UI. Removing
   a user cascades through their mods, votes, sessions, and tokens.
   Removing a reviewer clears their visible checks. An admin cannot delete their
@@ -942,7 +947,10 @@ confirm, dismiss, or remove the link. Confirmed links appear beside Downloads on
 both pages with the version from the package manifest, even for an unversioned
 listing. Each listing keeps its own downloads, release history and review.
 A different revision or changed inspected bytes require a new decision.
-Existing packages gain this information on their next ordinary download check,
+An admin can also select a pair directly when a package has no matching manifest.
+Manual links use the versions displayed on the listings. Changes to either
+release revision or its known download hashes put the pair back in the admin
+review queue until reconfirmed. Existing packages gain manifest information on their next ordinary download check,
 which reuses their cached inspections and paid reviews. Matching adds no model call.
 
 Complete, clean, single-download reviews can improve names/descriptions and search

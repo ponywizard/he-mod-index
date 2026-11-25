@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -75,6 +76,11 @@ func TestPatchLinkReview(t *testing.T) {
 	if len(rows) != 1 || rows[0].State != "pending" || rows[0].Base.ID != base.ID || rows[0].Patch.ID != patch.ID || len(detail(base).PatchLinks) != 0 {
 		t.Fatal("unexpected initial suggestion", rows)
 	}
+	w := admin.request("GET", fmt.Sprintf("%s/%d/%d", route, patch.ID, base.ID), nil, nil)
+	status(t, w, 200)
+	if picked := readJSON[patchMatch](t, w); picked.Manual || picked.ETag != rows[0].ETag {
+		t.Fatal("picker returned a different decision for the same manifest match", picked)
+	}
 	decision := map[string]any{"patch_id": patch.ID, "base_id": base.ID, "state": "confirmed", "etag": rows[0].ETag}
 	status(t, public.request("PUT", route, decision, nil), 401)
 	reviewer := client(a, "192.0.2.61")
@@ -91,7 +97,7 @@ func TestPatchLinkReview(t *testing.T) {
 		relation, version string
 	}{{patch, base, "requires", "1.0.0"}, {base, patch, "available_patch", "1.1"}} {
 		got := detail(pair.from)
-		if len(got.PatchLinks) != 1 || got.PatchLinks[0] != (patchLink{pair.to.ID, pair.to.Name, pair.version, pair.relation}) ||
+		if len(got.PatchLinks) != 1 || got.PatchLinks[0] != (patchLink{ID: pair.to.ID, Name: pair.to.Name, Version: pair.version, Relation: pair.relation}) ||
 			fingerprint(got) != fingerprint(pair.from) || got.UserID != pair.from.UserID || got.Revision != pair.from.Revision || got.UpdatedAt != pair.from.UpdatedAt {
 			t.Fatal("wrong linked release", got)
 		}
@@ -135,5 +141,91 @@ func TestPatchLinkReview(t *testing.T) {
 	}
 	if ledgerTotal(t, a) != 0 || strings.Contains(public.request("GET", modPath(base), nil, nil).Body.String(), "etag") {
 		t.Fatal("patch matching spent API credits or exposed private decisions")
+	}
+}
+
+func TestManualPatchLink(t *testing.T) {
+	a := testApp(t)
+	admin := client(a, "192.0.2.1")
+	admin.provision(t, "operator", "admin")
+	author := client(a, "192.0.2.2")
+	author.register(t, "mod_author")
+	base, patch := author.addMod(t, "Base mod"), admin.addMod(t, "Patch")
+	const route = "/api/admin/patch-links"
+	pair := fmt.Sprintf("%s/%d/%d", route, patch.ID, base.ID)
+	preview := func() patchMatch {
+		t.Helper()
+		w := admin.request("GET", pair, nil, nil)
+		status(t, w, 200)
+		return readJSON[patchMatch](t, w)
+	}
+	decide := func(m patchMatch, state string, want int) {
+		t.Helper()
+		status(t, admin.request("PUT", route, map[string]any{
+			"patch_id": m.Patch.ID, "base_id": m.Base.ID, "etag": m.ETag, "state": state,
+		}, nil), want)
+	}
+	links := func(m mod) []patchLink {
+		t.Helper()
+		w := author.request("GET", modPath(m), nil, nil)
+		status(t, w, 200)
+		return readJSON[mod](t, w).PatchLinks
+	}
+	status(t, author.request("GET", pair, nil, nil), 403)
+	status(t, admin.request("GET", fmt.Sprintf("%s/%d/%d", route, base.ID, base.ID), nil, nil), 400)
+	status(t, admin.request("GET", fmt.Sprintf("%s/%d/9090", route, patch.ID), nil, nil), 404)
+	draft := preview()
+	if !draft.Manual || draft.State != "unlinked" || draft.Patch.ID != patch.ID || draft.Base.ID != base.ID || draft.Base.Package != "" {
+		t.Fatal(draft)
+	}
+	if rows := readJSON[[]patchMatch](t, admin.request("GET", route, nil, nil)); len(rows) != 0 {
+		t.Fatal("preview created a suggestion", rows)
+	}
+	decide(draft, "confirmed", 200)
+	decide(draft, "confirmed", 409)
+	for _, pair := range []struct {
+		from, to mod
+		relation string
+	}{{patch, base, "requires"}, {base, patch, "available_patch"}} {
+		got := links(pair.from)
+		if len(got) != 1 || got[0] != (patchLink{ID: pair.to.ID, Name: pair.to.Name, Version: pair.to.Version, Relation: pair.relation, Manual: true}) {
+			t.Fatal(got)
+		}
+		after, err := a.readMod(pair.from.ID, 0)
+		if err != nil || fingerprint(after) != fingerprint(pair.from) || after.UserID != pair.from.UserID || after.Revision != pair.from.Revision || after.UpdatedAt != pair.from.UpdatedAt {
+			t.Fatal(after, err)
+		}
+	}
+	base.Version = "2.0"
+	status(t, author.request("PUT", modPath(base), base.modInput, nil), 200)
+	stale := preview()
+	if stale.State != "pending" || !stale.Manual || len(links(base)) != 0 {
+		t.Fatal("new base release inherited manual decision", stale)
+	}
+	decide(stale, "confirmed", 200)
+	confirmed := preview()
+	if _, err := a.db.Exec("INSERT INTO audit_jobs(mod_id,revision,version,url,sha256) VALUES(?,?,?,?,?)", patch.ID, patch.Revision, patch.Version, patch.DownloadURL, strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if preview().State != "pending" || len(links(patch)) != 0 {
+		t.Fatal("new download evidence inherited manual decision")
+	}
+	decide(confirmed, "dismissed", 409)
+	decide(preview(), "confirmed", 200)
+	if _, err := a.db.Exec("UPDATE audit_jobs SET sha256=? WHERE mod_id=?", strings.Repeat("b", 64), patch.ID); err != nil {
+		t.Fatal(err)
+	}
+	held := readJSON[[]patchMatch](t, admin.request("GET", route, nil, nil))
+	if len(held) != 1 || held[0].State != "pending" || len(links(base)) != 0 {
+		t.Fatal("changed bytes were not held for review", held)
+	}
+	decide(held[0], "dismissed", 200)
+	if rows := readJSON[[]patchMatch](t, admin.request("GET", route, nil, nil)); len(rows) != 0 || preview().State != "unlinked" {
+		t.Fatal("removed manual decision still present", rows)
+	}
+	decide(preview(), "confirmed", 200)
+	status(t, admin.request("DELETE", modPath(patch), nil, nil), 200)
+	if got := links(base); len(got) != 0 || ledgerTotal(t, a) != 0 {
+		t.Fatal(got)
 	}
 }

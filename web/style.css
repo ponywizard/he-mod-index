@@ -37,4 +37,4 @@ body.viewer-open{overflow:hidden}.image-viewer{width:min(1000px,calc(100% - 24px
 
 .audit-coverage{margin:10px 0}.audit-coverage details{margin:6px 0}.audit-coverage code{overflow-wrap:anywhere}
 
-#merge-form select{display:block;width:100%;min-width:0;margin:4px 0 10px}#merge-form .fields>label{min-width:0}
+.listing-pair select{display:block;width:100%;min-width:0;margin:4px 0 10px}.listing-pair>label{min-width:0}
