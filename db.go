@@ -37,7 +37,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 13
+const schemaVersion = 14
 
 func migrateDB(db *sql.DB) (err error) {
 	// Table rebuilds require foreign_keys to be disabled before the transaction.
@@ -190,6 +190,12 @@ func migrateDB(db *sql.DB) (err error) {
 		if _, err = tx.Exec(schemaV13); err != nil {
 			return err
 		}
+		version = 13
+	}
+	if version == 13 {
+		if _, err = tx.Exec(schemaV14); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("PRAGMA foreign_key_check")
 	if err != nil {
@@ -206,6 +212,19 @@ func migrateDB(db *sql.DB) (err error) {
 	}
 	return tx.Commit()
 }
+
+// Merged jobs keep their original listing ID and revision. They are outside
+// the worker queue and follow the redirect when listings are merged again.
+const schemaV14 = `
+CREATE TABLE IF NOT EXISTS merged_audit_jobs (
+ id INTEGER PRIMARY KEY, mod_id INTEGER NOT NULL REFERENCES mod_redirects(old_id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL, version TEXT NOT NULL, url TEXT NOT NULL, state TEXT NOT NULL,
+ sha256 TEXT NOT NULL, checked_at INTEGER NOT NULL, next_check_at INTEGER NOT NULL,
+ report_json TEXT NOT NULL, error TEXT NOT NULL, metadata_state TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS merged_audit_mod ON merged_audit_jobs(mod_id);
+PRAGMA user_version=14;
+`
 
 const schemaV13 = `
 CREATE TABLE IF NOT EXISTS mod_thread_undo (

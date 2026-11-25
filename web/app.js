@@ -241,6 +241,10 @@ function authPage(register) {
 async function editorPage(id, current) {
   if (!needUser()) return;
   const m = id ? await api(`/api/mods/${id}`) : {}; if (current !== routeVersion) return;
+  if (id && m.id !== Number(id)) {
+    id = m.id;
+    history.replaceState({}, '', `/mod/${id}/edit${location.search}${location.hash}`);
+  }
   if (id && m.user_id !== session.user.id && session.user.role !== 'admin') throw new Error('You do not own this mod.');
   view.innerHTML = `<section class="panel editor"><h2>${id ? 'Edit mod' : 'Add mod'}</h2><form id="mod-form">
     ${field('Name', 'name', m.name, {required: true, max: 100})}
@@ -351,15 +355,22 @@ function patchLinks(links = []) {
   return links.map(item => `<p><strong>${item.relation === 'requires' ? 'Requires' : 'Available patch'}</strong> <a href="/mod/${item.id}" data-nav>${esc(item.name)} · ${esc(item.version)}</a></p>`).join('');
 }
 async function detailPage(id, current) {
-  const [m, releases, images, updates] = await Promise.all([api(`/api/mods/${id}`), api(`/api/mods/${id}/history`), api(`/api/mods/${id}/images`), session.user?.role === 'admin' ? api(`/api/admin/mods/${id}/thread-updates`) : null]); if (current !== routeVersion) return;
+  const listing = api(`/api/mods/${id}`);
+  const [m, releases, images, updates] = await Promise.all([
+    listing, api(`/api/mods/${id}/history`), api(`/api/mods/${id}/images`),
+    session.user?.role === 'admin' ? listing.then(m => api(`/api/admin/mods/${m.id}/thread-updates`)) : null
+  ]);
+  if (current !== routeVersion) return;
+  if (m.id !== Number(id)) history.replaceState({}, '', `/mod/${m.id}${location.search}${location.hash}`);
   const u = session.user, owner = u && (m.user_id === u.id || u.role === 'admin');
   document.title = `${m.name} — Home: Equestria mods`;
   view.innerHTML = `<section class="panel"><div class="detail-header"><h2>${esc(m.name)}${badge(m)}</h2><span>${esc(m.version)}</span></div><p class="detail-meta">${esc(m.author)} · Added ${date(m.created_at)} · Updated ${date(m.updated_at)}${m.game_version ? ` · Home: Equestria ${esc(m.game_version)}` : ''}</p><p>${esc(m.short_description)}</p><div class="actions">${m.repository_url ? link(m.repository_url, 'Repository') : ''}${m.source_url ? link(m.source_url, 'Source post') : ''}${votes(m)}${owner ? `<a href="/mod/${m.id}/edit" data-nav>Edit</a><button class="link-button danger" data-delete-mod="${m.id}">Remove</button>` : ''}</div><h3 class="section-title">Downloads</h3>${patchLinks(m.patch_links)}<ul class="downloads">${m.downloads.map(d => `<li>${link(d.url, d.filename)}</li>`).join('')}</ul>${m.description ? `<div class="description">${esc(m.description)}</div>` : ''}${releaseHistory(releases)}${securityReview(m)}${m.approval !== 'none' ? `<p class="muted">${m.approval === 'current' ? 'Approved' : 'Earlier release approved'} by ${esc(m.approved_by)} · ${date(m.approved_at)}</p>` : ''}${u?.role === 'reviewer' ? `<div class="actions"><button data-approve="true" data-revision="${m.revision}" data-id="${m.id}">Approve this release</button>${m.approval !== 'none' ? `<button data-approve="false" data-revision="${m.revision}" data-id="${m.id}">Clear check</button>` : ''}</div>` : ''}${modGallery(images, m.name)}</section>`;
   wireGallery(images, m.name);
   wireSecurityReview(m);
   if (updates) {
+    view.querySelector('.actions').insertAdjacentHTML('beforeend', `<a href="/admin?keep=${m.id}#merge-listings" data-nav>Merge listings</a>`);
     view.querySelector('.detail-meta').insertAdjacentHTML('afterend', '<div data-thread-updates></div>');
-    wireThreadUpdates(id, updates);
+    wireThreadUpdates(m.id, updates);
   }
 }
 function wireThreadUpdates(id, state) {
@@ -447,6 +458,62 @@ function patchReview(matches) {
   const pending = matches.filter(m => m.state === 'pending'), reviewed = matches.filter(m => m.state !== 'pending');
   return `<h3 class="section-title">Patch dependencies</h3>${pending.map(card).join('')}${reviewed.length ? `<details><summary>Reviewed links (${reviewed.length})</summary>${reviewed.map(card).join('')}</details>` : ''}`;
 }
+function wireModMerge(listings) {
+  const options = '<option value="">Choose a listing</option>' + listings.map(m =>
+    `<option value="${m.id}">#${m.id} · ${esc(m.name)} · ${esc(m.version)}</option>`).join('');
+  view.querySelector('h2').insertAdjacentHTML('afterend', `<section class="panel" id="merge-listings">
+    <h3>Merge listings</h3>
+    <form id="merge-form">
+      <div class="fields">
+        <label>Listing to keep<select name="keep" required>${options}</select></label>
+        <label>Duplicate to retire<select name="duplicate" required>${options}</select></label>
+      </div>
+      <div data-merge-preview role="status"></div>
+      <button type="submit">Preview merge</button>
+    </form></section>`);
+  const form = view.querySelector('#merge-form');
+  const {keep, duplicate} = form.elements, preview = form.querySelector('[data-merge-preview]');
+  const button = form.querySelector('button');
+  let reviewed;
+  function reset() {
+    reviewed = null;
+    preview.replaceChildren();
+    button.textContent = 'Preview merge';
+    for (const o of duplicate.options) o.disabled = Boolean(o.value && o.value === keep.value);
+    for (const o of keep.options) o.disabled = Boolean(o.value && o.value === duplicate.value);
+  }
+  const query = new URLSearchParams(location.search);
+  keep.value = query.get('keep') || '';
+  duplicate.value = query.get('duplicate') || '';
+  if (duplicate.value === keep.value) duplicate.value = '';
+  form.addEventListener('change', reset);
+  reset();
+  wireForm('#merge-form', async () => {
+    const path = `/api/admin/mods/${keep.value}/merge/${duplicate.value}`;
+    if (reviewed) {
+      const etag = reviewed.etag;
+      reset();
+      const result = await api(path, {method: 'POST', body: {etag}});
+      if (form.isConnected) {
+        navigate(`/mod/${result.id}`);
+        notice('Listings merged.', true);
+      }
+      return;
+    }
+    const result = await api(path);
+    if (!form.isConnected || String(result.keep.id) !== keep.value || String(result.duplicate.id) !== duplicate.value) return;
+    reviewed = result;
+    const listing = m => `<a href="/mod/${m.id}" target="_blank" rel="noopener noreferrer">#${m.id} · ${esc(m.name)} · ${esc(m.version)}</a>`;
+    const downloads = m => `<ul class="downloads">${m.downloads.map(d => `<li>${link(d.url, d.url)}</li>`).join('')}</ul>`;
+    const count = result.duplicate.entries;
+    preview.innerHTML = `<p>Keep ${listing(result.keep)} as the current release, with its owner, cover, approval and these downloads.</p>${downloads(result.keep)}
+      <p>Retire ${listing(result.duplicate)} and redirect its URL to #${result.keep.id}.
+      ${count ? `Move ${count} published history ${count === 1 ? 'entry' : 'entries'} with associated gallery images.` : 'This duplicate has no published source history.'}
+      Nonconflicting votes carry over. Retire these listing downloads.</p>${downloads(result.duplicate)}`;
+    button.textContent = 'Confirm merge';
+  });
+  if (location.hash === '#merge-listings') form.scrollIntoView({block: 'center'});
+}
 async function adminPage(current) {
   if (!needUser()) return;
   if (session.user.role !== 'admin') throw new Error('Admin access required.');
@@ -454,6 +521,7 @@ async function adminPage(current) {
   const usernames = new Map(users.map(u => [u.id, u.username]));
   const listingChoices = [...allMods].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
   view.innerHTML = `<h2>Admin</h2>${patchReview(patches)}${importErrors.length ? `<h3 class="section-title">Import errors</h3>${importErrors.map(p => `<section class="panel"><p>${link(p.source.url, `Post ${p.id}`)} · ${esc(p.reason)}</p><button data-import-retry="${p.id}">Retry next poll</button> <button class="link-button danger" data-import-dismiss="${p.id}">Dismiss</button></section>`).join('')}` : ''}<h3 class="section-title">Pending imports</h3><p class="muted">Accept posts for the index here. Release approval is managed separately.</p>${imports.map(c => importCard(c, listingChoices)).join('') || '<p>No pending imports.</p>'}<h3 class="section-title">Users</h3><div class="scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Registered</th><th>Mods</th><th>Votes</th><th></th></tr></thead><tbody>${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td class="date">${date(u.created_at)}</td><td>${u.mods}</td><td>${u.votes}</td><td>${u.id !== session.user.id ? `<button class="link-button danger" data-delete-user="${u.id}" data-name="${esc(u.username)}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div><h3 class="section-title">Mods</h3><div class="scroll"><table><thead><tr><th>Name</th><th>Author</th><th></th></tr></thead><tbody>${allMods.map(m => `<tr><td><a href="/mod/${m.id}" data-nav>${esc(m.name)}</a></td><td>${esc(usernames.get(m.user_id) || m.author)}</td><td><button class="link-button danger" data-delete-mod="${m.id}">Remove</button></td></tr>`).join('') || '<tr><td colspan="3">No mods.</td></tr>'}</tbody></table></div>`;
+  wireModMerge(listingChoices);
   wireImportFilters(listingChoices);
 }
 async function render() {

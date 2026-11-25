@@ -62,7 +62,7 @@ let catalog = mods;
 let fixtureUser = {id: 1, username: 'owner', role: 'user'};
 let pendingImport = true;
 const patchMatch = {patch: {id: 2, name: 'Lighter hair', package: 'hair', version: '1.1'}, base: {id: 1, name: 'NPC', package: 'npc', version: '1.0'}, state: 'pending', etag: 'initial-patch'};
-let patchDecision;
+let patchDecision, confirmedMerge;
 let publishedImport = null;
 let updateSetting = {enabled: false, has_source: true, paused: false, reason: 'Thread updates require manual review.', etag: 'initial-setting', undo_version: '1.1'};
 let savedUpdateSetting = null, undoRequest = null;
@@ -103,6 +103,14 @@ async function screenshot(name) {
         mods[0].patch_links = [{id: 2, name: 'Lighter hair', version: '1.1', relation: 'available_patch'}];
       }
       body = Buffer.from(JSON.stringify([patchMatch]));
+    }
+    else if (url.pathname === '/api/admin/mods/1/merge/2') {
+      if (request.request.method === 'POST') {
+        confirmedMerge = JSON.parse(request.request.postData);
+        body = Buffer.from('{"id":1}');
+      } else {
+        body = Buffer.from(JSON.stringify({keep: mods[0], duplicate: {...mods[1], entries: 2}, etag: 'merge-pair'}));
+      }
     }
     else if (url.pathname === '/api/admin/import-errors') body = Buffer.from('[]');
     else if (url.pathname === '/api/admin/mods/1/thread-updates/undo' && request.request.method === 'POST') {
@@ -336,9 +344,26 @@ async function screenshot(name) {
   await evaluate("document.querySelector('#undo-thread-update button').click()");
   await until("document.querySelector('#thread-updates-form') && !document.querySelector('#undo-thread-update')");
   assert.deepEqual(undoRequest, {etag: 'saved-setting'});
+  await evaluate("document.querySelector('a[href*=merge-listings]').click()");
+  await until("document.querySelector('#merge-form [name=keep]')?.value === '1'");
+  assert(await evaluate("document.querySelector('#merge-form [name=duplicate] option[value=\"1\"]').disabled"));
+  const selectDuplicate = id => evaluate(`{const select = document.querySelector('#merge-form [name=duplicate]'); select.value = '${id}'; select.dispatchEvent(new Event('change', {bubbles:true}));}`);
+  await selectDuplicate(2);
+  await evaluate("document.querySelector('#merge-form button').click()");
+  await until("document.querySelector('[data-merge-preview]').textContent.includes('2 published history entries')");
+  assert.equal(confirmedMerge, undefined);
+  await selectDuplicate(3);
+  assert.equal(await evaluate("document.querySelector('#merge-form button').textContent"), 'Preview merge');
+  await selectDuplicate(2);
+  await evaluate("document.querySelector('#merge-form button').click()");
+  await until("document.querySelector('#merge-form button')?.textContent === 'Confirm merge'");
+  await evaluate("document.querySelector('#merge-form button').click()");
+  await until("location.pathname === '/mod/1' && Boolean(document.querySelector('.detail-header'))");
+  assert.deepEqual(confirmedMerge, {etag: 'merge-pair'});
   fixtureUser = {...fixtureUser, role: 'user'};
   await evaluate("refreshSession().then(() => render())");
   await until("Boolean(document.querySelector('.detail-header')) && !document.querySelector('[data-thread-updates]')");
+  assert.equal(await evaluate("document.querySelector('a[href*=merge-listings]')"), null);
   fixtureUser = {...fixtureUser, role: 'admin'};
   // Numbered hrefs preserve full-catalog sorting/filtering and the current scroll offset.
   catalog = [...mods, ...Array.from({length: 19}, (_, n) => ({...mods[2], id: n + 5, name: `Paged mod ${String(n + 5).padStart(2, '0')}`, updated_at: timestamp + n + 5, description: 'Another catalog entry.'}))];

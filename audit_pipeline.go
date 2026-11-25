@@ -29,7 +29,8 @@ type auditJob struct {
 	ReportJSON, Error, MetadataState string
 }
 
-const auditJobSelect = `SELECT id,mod_id,revision,version,url,state,sha256,checked_at,next_check_at,report_json,error,metadata_state FROM audit_jobs `
+const auditJobColumns = `id,mod_id,revision,version,url,state,sha256,checked_at,next_check_at,report_json,error,metadata_state`
+const auditJobSelect = `SELECT ` + auditJobColumns + ` FROM audit_jobs `
 
 func scanAuditJob(s scanner) (j auditJob, err error) {
 	err = s.Scan(&j.ID, &j.ModID, &j.Revision, &j.Version, &j.URL, &j.State, &j.SHA256, &j.CheckedAt, &j.NextCheckAt, &j.ReportJSON, &j.Error, &j.MetadataState)
@@ -120,6 +121,9 @@ func auditPackageSupported(b []byte, rawURL string) bool {
 
 func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelineDeps) error {
 	c, err := a.auditListingContext(ctx, j.ModID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // The listing was retired after the job was selected.
+	}
 	if err != nil {
 		return err
 	}
@@ -127,8 +131,12 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 		return nil
 	}
 	c.ArtifactURL = j.URL
-	if _, err = a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='running',error='',metadata_state='' WHERE id=?`, j.ID); err != nil {
+	claim, err := a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='running',error='',metadata_state='' WHERE id=?`, j.ID)
+	if err != nil {
 		return err
+	}
+	if n, err := claim.RowsAffected(); err != nil || n == 0 {
+		return err // Listing was removed or merged after discovery.
 	}
 	fail := func(message string) error {
 		_, e := a.db.ExecContext(ctx, `UPDATE audit_jobs SET state='failed',error=?,next_check_at=? WHERE id=?`, message, time.Now().Add(auditCheckLifetime).Unix(), j.ID)

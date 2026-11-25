@@ -191,14 +191,11 @@ func (a *app) readAuditJobs(id int64) ([]auditJob, error) {
 	q := auditJobSelect
 	var args []any
 	if id != 0 {
-		q += " WHERE mod_id=?"
-		args = append(args, id)
+		q = "SELECT * FROM (" + q + "WHERE mod_id=? UNION ALL SELECT " + auditJobColumns +
+			" FROM merged_audit_jobs WHERE mod_id IN (SELECT old_id FROM mod_redirects WHERE mod_id=?)) ORDER BY (mod_id=?) DESC,revision DESC,id DESC LIMIT 80"
+		args = append(args, id, id, id)
 	} else {
-		q += ` WHERE revision=(SELECT revision FROM mods WHERE id=audit_jobs.mod_id) OR id=(SELECT MAX(latest.id) FROM audit_jobs latest WHERE latest.mod_id=audit_jobs.mod_id)`
-	}
-	q += " ORDER BY revision DESC,id DESC"
-	if id != 0 {
-		q += " LIMIT 80"
+		q += ` WHERE revision=(SELECT revision FROM mods WHERE id=audit_jobs.mod_id) OR id=(SELECT MAX(latest.id) FROM audit_jobs latest WHERE latest.mod_id=audit_jobs.mod_id) ORDER BY revision DESC,id DESC`
 	}
 	rows, err := a.db.Query(q, args...)
 	if err != nil {

@@ -122,6 +122,14 @@ choose their own admin/reviewer usernames in the wizard.
   Numbered page links and First/Previous/Next/Last preserve search and sort in the
   URL. Page changes keep the vertical scroll position where the page height allows.
   Opening a listing and returning keeps the page; changing search or sort starts at page one.
+- In **Admin → Merge listings**, choose the current listing to keep and the
+  duplicate to retire. The same control on a listing preselects it to keep.
+  Preview the names, versions and redirect direction, then confirm. The survivor
+  keeps its owner, current release, cover and human approval. The merge moves
+  published history and gallery images, recomputes source dates, and schedules
+  eligible generated overviews for rebuilding. Votes already on the survivor
+  win account or network conflicts. The duplicate’s security reports become
+  historical evidence and its URL redirects to the survivor.
 - Admins can edit/remove any mod and remove other users in the web UI. Removing
   a user cascades through their mods, votes, sessions, and tokens.
   Removing a reviewer clears their visible checks. An admin cannot delete their
@@ -821,7 +829,7 @@ safety. Results are `no_findings`, `findings`, `incomplete`, or `red_flag`.
 Only completed model output with full text coverage and verifiable source
 quotes can produce `no_findings`; failures and budget exhaustion cannot.
 
-`audit review` requires an **existing** schema-13 database and shares its
+`audit review` requires an **existing** schema-14 database and shares its
 `ingest_usage` ledger and lock. It never creates a separate live spending pool,
 migrates schema, provisions accounts or writes listings. The cap is cumulative
 across ingestion and audits and cannot exceed **$20** in this pilot. Every
@@ -1050,7 +1058,7 @@ multipart downloads, thumbnail crops, remote-image validation, migrations,
 account wizard validation/cancellation, and deletion cascades. Tests never write
 to the running site's data.
 
-Schema version 13 is recorded in `PRAGMA user_version`. A transaction migrates
+Schema version 14 is recorded in `PRAGMA user_version`. A transaction migrates
 older versions automatically, preserving listings, votes, and release checks.
 Version 4 removes the retired Hot metric's activity table and index.
 Version 5 preserves existing IDs and prevents reuse of subsequently deleted
@@ -1069,6 +1077,7 @@ Version 11 adds the audit job queue and editorial aliases. Version 12 records
 inspected patch declarations and admin decisions about dependency links.
 Version 13 records the prior release when publishing an automatic release update.
 Listings without an explicit override now follow thread updates by default.
+Version 14 retains historical audit jobs for retired listings.
 Existing accounts keep their username display until they enable Anonymous.
 Existing single downloads become one-item arrays with a filename inferred from the URL.
 Existing local screenshots get centered thumbnails on startup; authors can

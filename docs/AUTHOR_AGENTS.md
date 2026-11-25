@@ -46,7 +46,10 @@ Do not register accounts or call write endpoints as part of this workflow.
 - `GET /api/source-posts/{post_id}/image` serves a locally cached attachment for
   a published source post; missing or unavailable attachments return an error.
 - Merged listing GET/HEAD URLs redirect to their surviving listing, including API
-  history/images URLs. Writes to retired IDs are not redirected.
+  history/images URLs. The survivor includes published source history and gallery
+  images from the retired listing. Its security-review history may include the
+  retired listing’s reports with `current_release: false`. Writes to retired IDs
+  are not redirected.
 - `GET /api/mods/{id}/images` returns retained thread images, newest first. Each
   has local `image_url` and `thumbnail_url`, a Desuarchive `source_url`, `post_id`,
   `posted_at`, `version`, and a plain-text `description` from its announcement.
