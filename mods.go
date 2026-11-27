@@ -84,21 +84,28 @@ func (in *modInput) validate(id int64) error {
 	return nil
 }
 
-const modSelect = `SELECT m.id,m.user_id,CASE WHEN u.anonymous=1 THEN 'Anonymous' ELSE COALESCE(s.author,u.username) END,m.name,m.version,m.game_version,m.download_url,m.downloads_json,m.repository_url,m.short_description,m.description,m.image_url,m.thumbnail_url,m.crop_x,m.crop_y,m.crop_size,m.created_at,m.updated_at,m.revision,
+// An admin account hosts thread imports. Its personal display preference
+// applies to its own submissions, while imports use the public release credit.
+const hideListingCredit = `u.anonymous=1 AND (u.role<>'admin' OR s.mod_id IS NULL)`
+
+const modSelect = `SELECT m.id,m.user_id,
+ CASE WHEN ` + hideListingCredit + ` THEN 'Anonymous'
+      WHEN s.mod_id IS NOT NULL THEN COALESCE(NULLIF(s.author,''),'Anonymous') ELSE u.username END,
+ m.name,m.version,m.game_version,m.download_url,m.downloads_json,m.repository_url,m.short_description,m.description,m.image_url,m.thumbnail_url,m.crop_x,m.crop_y,m.crop_size,m.created_at,m.updated_at,m.revision,
  CASE WHEN m.approved_by IS NULL THEN 'none' WHEN m.approved_revision=m.revision THEN 'current' ELSE 'stale' END,
  CASE WHEN reviewer.id IS NULL THEN '' WHEN reviewer.anonymous=1 THEN 'Anonymous' ELSE reviewer.username END,COALESCE(m.approved_at,0),
  COALESCE((SELECT SUM(value) FROM votes WHERE mod_id=m.id),0),
  (SELECT COUNT(*) FROM votes WHERE mod_id=m.id AND value=1),
  (SELECT COUNT(*) FROM votes WHERE mod_id=m.id AND value=-1),
  COALESCE((SELECT value FROM votes WHERE mod_id=m.id AND user_id=?),0),
- COALESCE(s.source_url,''),u.anonymous,
- CASE WHEN u.anonymous=0 THEN COALESCE((
+ COALESCE(s.source_url,''),(` + hideListingCredit + `),
+ CASE WHEN ` + hideListingCredit + ` THEN '' ELSE COALESCE((
    SELECT min(f.manifest->>'author')
    FROM audit_jobs j JOIN audit_patch_manifests f ON f.job_id=j.id AND f.sha256=j.sha256
    WHERE j.mod_id=m.id AND j.revision=m.revision
      AND EXISTS (SELECT 1 FROM json_each(m.downloads_json) WHERE value->>'url'=j.url)
    HAVING count(DISTINCT f.manifest->>'author')=1
- ),'') ELSE '' END
+ ),'') END
  FROM mods m JOIN users u ON u.id=m.user_id LEFT JOIN users reviewer ON reviewer.id=m.approved_by
  LEFT JOIN mod_sources s ON s.mod_id=m.id `
 
@@ -107,12 +114,12 @@ type scanner interface{ Scan(...any) error }
 func scanMod(s scanner) (mod, error) {
 	var m mod
 	var downloads, manifestAuthor string
-	var anonymous bool
-	err := s.Scan(&m.ID, &m.UserID, &m.Author, &m.Name, &m.Version, &m.GameVersion, &m.DownloadURL, &downloads, &m.RepositoryURL, &m.ShortDescription, &m.Description, &m.ImageURL, &m.ThumbnailURL, &m.ImageCrop.X, &m.ImageCrop.Y, &m.ImageCrop.Size, &m.CreatedAt, &m.UpdatedAt, &m.Revision, &m.Approval, &m.ApprovedBy, &m.ApprovedAt, &m.Rating, &m.Upvotes, &m.Downvotes, &m.MyVote, &m.SourceURL, &anonymous, &manifestAuthor)
+	var hidden bool
+	err := s.Scan(&m.ID, &m.UserID, &m.Author, &m.Name, &m.Version, &m.GameVersion, &m.DownloadURL, &downloads, &m.RepositoryURL, &m.ShortDescription, &m.Description, &m.ImageURL, &m.ThumbnailURL, &m.ImageCrop.X, &m.ImageCrop.Y, &m.ImageCrop.Size, &m.CreatedAt, &m.UpdatedAt, &m.Revision, &m.Approval, &m.ApprovedBy, &m.ApprovedAt, &m.Rating, &m.Upvotes, &m.Downvotes, &m.MyVote, &m.SourceURL, &hidden, &manifestAuthor)
 	if err == nil {
 		err = json.Unmarshal([]byte(downloads), &m.Downloads)
 	}
-	if err == nil && !anonymous {
+	if err == nil && !hidden {
 		m.setCreatorCredit(manifestAuthor)
 	}
 	return m, err

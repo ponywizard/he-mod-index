@@ -27,9 +27,16 @@ func TestGitHubRepositoryOwner(t *testing.T) {
 }
 
 func TestCreatorCreditFromCurrentDownload(t *testing.T) {
-	a, admin, _, _, deps := pipelineFixture(t)
+	a, admin, personal, _, deps := pipelineFixture(t)
 	ctx := context.Background()
 	operator := admin.login(t, "admin")
+	status(t, admin.request("PUT", "/api/settings", map[string]bool{"anonymous": true}, nil), 200)
+	visitor := client(a, "192.0.2.2")
+	w := visitor.request("GET", modPath(personal), nil, nil)
+	status(t, w, 200)
+	if got := readJSON[mod](t, w); got.Author != "Anonymous" || got.AuthorSource != "" {
+		t.Fatal("personal listing did not respect the admin's anonymity", got)
+	}
 	e := exampleExtraction()
 	e.Downloads = append(e.Downloads, download{Filename: "mirror.pck", URL: "https://mirror.example/mod.pck"})
 	c := seedCandidate(t, a, 40000001, e)
@@ -38,7 +45,6 @@ func TestCreatorCreditFromCurrentDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := mod{ID: id}
-	visitor := client(a, "192.0.2.2")
 	checkCredit := func(author, source string) mod {
 		t.Helper()
 		check := func(got mod) {
@@ -90,10 +96,6 @@ func TestCreatorCreditFromCurrentDownload(t *testing.T) {
 	if got.Approval != "current" || got.Revision != m.Revision || got.UpdatedAt != m.UpdatedAt || got.SourceURL != m.SourceURL || ledgerTotal(t, a) != 0 {
 		t.Fatal("creator credit changed the listing, approval, or budget", got)
 	}
-	status(t, admin.request("PUT", "/api/settings", map[string]bool{"anonymous": true}, nil), 200)
-	checkCredit("Anonymous", "")
-	status(t, admin.request("PUT", "/api/settings", map[string]bool{"anonymous": false}, nil), 200)
-	checkCredit("Mane Studio", "manifest")
 	inspect(m.Downloads[1], `{"id":"fishing","version":"1.0","author":"Also Studio"}`)
 	checkCredit("example", "github")
 	inspect(m.Downloads[1], `{"id":"fishing","version":"1.0"}`)
@@ -104,6 +106,15 @@ func TestCreatorCreditFromCurrentDownload(t *testing.T) {
 	m.Version = "2.0"
 	status(t, admin.request("PUT", modPath(m), m.modInput, nil), 200)
 	checkCredit("example", "github")
+
+	m.RepositoryURL = ""
+	m.Downloads = []download{{Filename: "fishing.pck", URL: "https://files.example/fishing.pck"}}
+	status(t, admin.request("PUT", modPath(m), m.modInput, nil), 200)
+	checkCredit("Anonymous", "")
+	if _, err = a.db.Exec("UPDATE mod_sources SET author='Thread author' WHERE mod_id=?", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkCredit("Thread author", "")
 }
 
 func TestGitHubCreditRequiresAnAnonymousPostAndAgreement(t *testing.T) {

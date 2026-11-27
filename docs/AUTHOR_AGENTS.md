@@ -87,9 +87,11 @@ Screenshots and square thumbnails are served locally.
 `author` and `approved_by` are public display labels, which may be `Anonymous`.
 The optional `author_source` is `manifest` for an inspected current download's
 `mod.json` credit or `github` for a GitHub repository owner inferred from the
-listing's URLs on an anonymous thread import. An account's anonymous display
-setting takes precedence. Public labels may be shared across listings and
-accounts. `user_id` identifies the owning account.
+listing's URLs on an anonymous thread import. Site-managed imports use the
+manifest, a named source post, or agreeing GitHub links, in that order. Imports
+without a credit display `Anonymous`. An account's anonymous display setting
+applies to personal listings and reviews. Public labels may be shared across
+listings and accounts. `user_id` identifies the owning account.
 
 ## Release checks
 

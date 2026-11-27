@@ -69,14 +69,14 @@ choose their own admin/reviewer usernames in the wizard.
   registration attempts are also rate limited. There is no email recovery;
   the operator can reset an account with the local wizard above.
 - Account → Settings → Anonymous display name shows `Anonymous` as the author
-  on all of that account's mods and reviews, including existing ones. Sign-in
-  uses the account username, and admins can see usernames in moderation views.
-- Listings credit the `author` in an inspected download's installed `mod.json`
-  when the current manifests agree. For anonymous thread imports without a
-  manifest credit, the index can display the GitHub repository owner when the
-  listed GitHub links agree. Otherwise the public label comes from the source
-  post or account. Ownership, votes, and release checks stay attached to the
-  account.
+  on personal listings and reviews, including existing ones. Sign-in uses the
+  account username, and admins can see usernames in moderation views.
+- Site-managed thread imports get credit from the `author` in an inspected
+  download's installed `mod.json` when the current manifests agree, then a
+  named source post, then the GitHub repository owner when the listed GitHub
+  links agree. Imports without those credits display `Anonymous`. This credit
+  comes from the release sources, independently of the host admin's personal
+  display setting.
 - Registered users add, edit, and remove their own mods. Each mod has 1–20 ordered
   filename/URL download pairs, managed with Add link / Remove in the editor.
   Files live at direct external URLs. Descriptions are plain text. The optional
