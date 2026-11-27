@@ -85,8 +85,11 @@ icon. Detail pages have no placeholder and show only retained thread images.
 Screenshots and square thumbnails are served locally.
 
 `author` and `approved_by` are public display labels, which may be `Anonymous`.
-They do not uniquely identify a person. `user_id` identifies the owning account;
-never infer account ownership from a display label.
+The optional `author_source` is `manifest` for an inspected current download's
+`mod.json` credit or `github` for a GitHub repository owner inferred from the
+listing's URLs on an anonymous thread import. An account's anonymous display
+setting takes precedence. Public labels may be shared across listings and
+accounts. `user_id` identifies the owning account.
 
 ## Release checks
 

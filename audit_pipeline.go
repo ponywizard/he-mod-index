@@ -200,7 +200,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	if in.SHA256 != hash || validateAuditInspection(in) != nil {
 		return fail("Inspection did not match the downloaded artifact.")
 	}
-	if err = a.savePatchManifest(ctx, j, hash, resolved, inspectedPatchManifest(in)); err != nil {
+	if err = a.savePackageManifest(ctx, j, hash, resolved, inspectedPackageManifest(in)); err != nil {
 		return err
 	}
 	// Take current edits/history immediately before the model request. Never pay
@@ -282,7 +282,7 @@ func (a *app) storeAuditJobReport(ctx context.Context, j auditJob, verified audi
 	verified.ResolvedURL = resolved
 	verified = scopeAuditReleaseSource(verified, j.URL, resolved)
 	if verified.MultiPass != nil {
-		if err := a.savePatchManifest(ctx, j, hash, resolved, verified.patchManifest); err != nil {
+		if err := a.savePackageManifest(ctx, j, hash, resolved, verified.packageManifest); err != nil {
 			return err
 		}
 	}

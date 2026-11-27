@@ -69,10 +69,14 @@ choose their own admin/reviewer usernames in the wizard.
   registration attempts are also rate limited. There is no email recovery;
   the operator can reset an account with the local wizard above.
 - Account → Settings → Anonymous display name shows `Anonymous` as the author
-  on all of that account's mods and reviews, including existing ones. Turning
-  it off restores the username. Sign-in still uses the account username; admins
-  can see usernames in moderation views. Ownership, votes, and release checks
-  stay attached to the account.
+  on all of that account's mods and reviews, including existing ones. Sign-in
+  uses the account username, and admins can see usernames in moderation views.
+- Listings credit the `author` in an inspected download's installed `mod.json`
+  when the current manifests agree. For anonymous thread imports without a
+  manifest credit, the index can display the GitHub repository owner when the
+  listed GitHub links agree. Otherwise the public label comes from the source
+  post or account. Ownership, votes, and release checks stay attached to the
+  account.
 - Registered users add, edit, and remove their own mods. Each mod has 1–20 ordered
   filename/URL download pairs, managed with Add link / Remove in the editor.
   Files live at direct external URLs. Descriptions are plain text. The optional
@@ -940,7 +944,8 @@ distinct progress explanations. Coverage entries are grouped and collapsed. Loca
 inspection outcomes do not show a model-review timestamp or count as model reviews.
 
 On a download check, the worker reads the installed `mods/<id>/mod.json` from
-the same isolated inspection, including PCKs wrapped in ZIPs. When its `patches`
+the same isolated inspection, including PCKs wrapped in ZIPs. Its optional
+`author` string supplies listing credit without a model call. When its `patches`
 map names a package ID and exact numeric version supplied by a single listing,
 **Admin → Patch dependencies** offers a link between the two. The admin can
 confirm, dismiss, or remove the link. Confirmed links appear beside Downloads on

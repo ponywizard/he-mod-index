@@ -53,7 +53,7 @@ func TestIngestionPublicationPreservesReviewAndOwnershipRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Author != "Anonymous" || m.UserID != u.ID || m.SourceURL != c.Source.URL || m.Approval != "none" {
+	if m.Author != "example" || m.AuthorSource != "github" || m.UserID != u.ID || m.SourceURL != c.Source.URL || m.Approval != "none" {
 		t.Fatal(m)
 	}
 	if _, err = a.publishCandidate(context.Background(), c.ID, u.ID, nil, nil, 0); err == nil {

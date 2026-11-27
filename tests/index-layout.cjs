@@ -43,7 +43,7 @@ function call(method, params = {}, sessionId) {
 }
 const timestamp = 1794700800;
 const mods = [
-  {id: 1, name: 'Breeze TTS', author: 'ponywizard', short_description: 'Companion voices and speech', description: ('Installation instructions and voice configuration.\n').repeat(45) + '<img src=x onerror="window.unsafe=true"> unique-search-word', thumbnail_url: '/uploads/test.jpg', rating: 12},
+  {id: 1, name: 'Breeze TTS', author: 'ponywizard', author_source: 'github', short_description: 'Companion voices and speech', description: ('Installation instructions and voice configuration.\n').repeat(45) + '<img src=x onerror="window.unsafe=true"> unique-search-word', thumbnail_url: '/uploads/test.jpg', rating: 12},
   {id: 2, name: 'A mod with a deliberately long name that wraps beyond the first line', author: 'Anonymous', short_description: ('A longer subject with useful details ').repeat(12), description: 'A short body.', thumbnail_url: '', rating: -2},
   {id: 3, name: 'Simple mod', author: 'mod_author', short_description: 'A short subject', description: 'A short description that fits.', thumbnail_url: '/uploads/test.jpg', rating: 0},
   {id: 4, name: 'No image', author: 'Anonymous', short_description: 'No long description', description: '', thumbnail_url: '', rating: 4},
@@ -165,6 +165,7 @@ async function screenshot(name) {
   assert(Math.max(...heights) - Math.min(...heights) < 1, `Description changed row height: ${heights}`);
   assert(heights[0] < 180, `Collapsed rows are too tall: ${heights}`);
   assert.equal(await evaluate("document.querySelector('.mod-image-cell .post-author')"), null);
+  assert.equal(await evaluate("document.querySelector('[data-index-mod=\"1\"] .post-author').title"), 'ponywizard (GitHub repository owner)');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.post-author')).color"), 'rgb(17, 119, 67)');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.post-subject')).fontWeight"), '700');
   assert(await evaluate("document.querySelector('.post-version').getBoundingClientRect().left > document.querySelector('.post-author').getBoundingClientRect().right"));
@@ -178,6 +179,7 @@ async function screenshot(name) {
   assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-index-mod=\"1\"] .audit-tooltip')).display"), 'block');
   await evaluate("document.querySelector('[data-index-mod=\"1\"] .audit-icon').click()");
   await until("Boolean(document.querySelector('.audit-finding'))");
+  assert.match(await evaluate("document.querySelector('.detail-meta').textContent"), /^ponywizard \(GitHub repository owner\) · Added/);
   assert.equal(await evaluate("document.querySelector('#security-review').open"), true);
   assert.equal(await evaluate("document.querySelector('#security-review > summary > span').textContent"), '⚠️');
   assert.equal(await evaluate("document.querySelector('.audit-finding pre').textContent"), '<script>window.unsafe=true</script>');

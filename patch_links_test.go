@@ -22,15 +22,21 @@ func TestPatchManifestEvidence(t *testing.T) {
 		{"package!/mods/copy/mod.json", patch, ""},
 		{path, `{"id":"hair","version":"1.0","description":"patch for npc"}`, `{"id":"hair","version":"1.0"}`},
 		{path, `{"id":"hair","version":"1.0","patches":{"npc":">=1.0","hair":"1.0"}}`, `{"id":"hair","version":"1.0"}`},
+		{path, `{"id":"hair","version":"1.0","author":"  Māne Studio  "}`, `{"id":"hair","version":"1.0","author":"Māne Studio"}`},
+		{path, `{"id":"hair","version":"preview","author":"A Creator"}`, `{"id":"hair","author":"A Creator"}`},
+		{path, `{"id":"hair","version":"1.0","patches":[],"author":"A Creator"}`, `{"id":"hair","author":"A Creator"}`},
+		{path, `{"id":"hair","version":"1.0","Author":"A Creator"}`, `{"id":"hair","version":"1.0"}`},
+		{path, `{"id":"hair","version":"1.0","author":["A Creator"]}`, `{"id":"hair","version":"1.0"}`},
+		{path, `{"id":"hair","version":"1.0","author":"Mane\u202e Studio"}`, `{"id":"hair","version":"1.0"}`},
 	} {
 		in := auditInspection{Files: []auditFile{{Path: tc.path, Text: tc.body, Kind: "text"}}}
-		if got := inspectedPatchManifest(in); got != tc.want {
+		if got := inspectedPackageManifest(in); got != tc.want {
 			t.Errorf("%s %s: got %q, want %q", tc.path, tc.body, got, tc.want)
 		}
 	}
 	in := auditInspection{Files: []auditFile{{Path: path, Text: patch, Kind: "text"}}}
 	in.Files = append(in.Files, auditFile{Path: "package!/mods/npc/mod.json", Kind: "text", Text: `{"id":"npc","version":"1.0.0"}`})
-	if inspectedPatchManifest(in) != "" {
+	if inspectedPackageManifest(in) != "" {
 		t.Fatal("identified a bundled base and patch as one mod")
 	}
 }
@@ -60,12 +66,17 @@ func TestPatchLinkReview(t *testing.T) {
 		return readJSON[[]patchMatch](t, w)
 	}
 	basePackage := auditTestPCK(3, 2, 0, "res://mods/anonfilly/mod.json", []byte(`{"id":"anonfilly","version":"1.0.0"}`))
-	patchPackage := auditTestPCK(3, 2, 0, "res://mods/hair/mod.json", []byte(`{"id":"hair","version":"1.1","patches":{"anonfilly":"1.0.0"}}`))
+	patchPackage := auditTestPCK(3, 2, 0, "res://mods/hair/mod.json", []byte(`{"id":"hair","version":"1.1","patches":{"anonfilly":"1.0.0"},"author":"Mane Studio"}`))
 	inspect(patch, patchPackage)
 	if len(suggestions()) != 0 {
 		t.Fatal("suggested a base without matching package evidence")
 	}
 	inspect(base, basePackage)
+	// A deployment may already have patch decisions based on the same bytes
+	// before the worker began including the manifest's author in its projection.
+	if _, err := a.db.Exec("UPDATE audit_patch_manifests SET manifest=json_remove(manifest,'$.author')"); err != nil {
+		t.Fatal(err)
+	}
 	public := client(a, "192.0.2.60")
 	detail := func(m mod) mod {
 		w := public.request("GET", modPath(m), nil, nil)
@@ -105,6 +116,9 @@ func TestPatchLinkReview(t *testing.T) {
 	inspect(patch, patchPackage)
 	if suggestions()[0].State != "confirmed" {
 		t.Fatal("identical-byte recheck lost the decision")
+	}
+	if got := detail(patch); got.Author != "Mane Studio" || got.AuthorSource != "manifest" {
+		t.Fatal("identical-byte recheck did not add package credit", got)
 	}
 	decision["etag"] = suggestions()[0].ETag
 	decision["state"] = "dismissed"

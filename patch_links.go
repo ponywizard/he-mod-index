@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Only the game manifest at its install path identifies a package. A ZIP may
@@ -15,7 +16,7 @@ import (
 var installManifestPath = regexp.MustCompile(`^package!/(?:[^!/]+\.[pP][cC][kK]!/)?mods/([A-Za-z0-9_-]{1,100})/mod\.json$`)
 var packageID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
-func inspectedPatchManifest(in auditInspection) string {
+func inspectedPackageManifest(in auditInspection) string {
 	for _, issue := range in.Issues {
 		switch issue.Code {
 		case "malformed", "duplicate_path", "unsafe_path", "limit", "encrypted":
@@ -47,22 +48,33 @@ func inspectedPatchManifest(in auditInspection) string {
 
 	var manifest struct {
 		ID      string            `json:"id"`
-		Version string            `json:"version"`
+		Version string            `json:"version,omitempty"`
 		Patches map[string]string `json:"patches,omitempty"`
+		Author  string            `json:"author,omitempty"`
 	}
 	// Manifest keys are case-sensitive. Decoding directly into a Go struct
 	// would also accept spellings such as PATCHES that the game doesn't read.
 	var fields map[string]json.RawMessage
 	if json.Unmarshal([]byte(body), &fields) != nil ||
-		json.Unmarshal(fields["id"], &manifest.ID) != nil || manifest.ID != directory ||
-		json.Unmarshal(fields["version"], &manifest.Version) != nil ||
-		len(manifest.Version) > 64 || !plainReleaseVersion.MatchString(manifest.Version) {
+		json.Unmarshal(fields["id"], &manifest.ID) != nil || manifest.ID != directory {
 		return ""
 	}
-	if patches, ok := fields["patches"]; ok {
-		if json.Unmarshal(patches, &manifest.Patches) != nil || len(manifest.Patches) > 32 {
-			return ""
+	if json.Unmarshal(fields["author"], &manifest.Author) == nil {
+		manifest.Author = strings.TrimSpace(manifest.Author)
+		if len(manifest.Author) > 100 || strings.ContainsFunc(manifest.Author, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			manifest.Author = ""
 		}
+	}
+	// Patch matching needs a numeric version even when author credit is available.
+	var version string
+	var patches map[string]string
+	if json.Unmarshal(fields["version"], &version) == nil && len(version) <= 64 && plainReleaseVersion.MatchString(version) {
+		if raw := fields["patches"]; raw == nil || json.Unmarshal(raw, &patches) == nil && len(patches) <= 32 {
+			manifest.Version, manifest.Patches = version, patches
+		}
+	}
+	if manifest.Version == "" && manifest.Author == "" {
+		return ""
 	}
 	for id, version := range manifest.Patches {
 		if id == manifest.ID || !packageID.MatchString(id) || len(version) > 64 || !plainReleaseVersion.MatchString(version) {
@@ -75,7 +87,7 @@ func inspectedPatchManifest(in auditInspection) string {
 
 // The package declaration is independent of the model result. Joining on the
 // exact download hash drops obsolete evidence as soon as changed bytes arrive.
-func (a *app) savePatchManifest(ctx context.Context, job auditJob, hash, resolved, manifest string) error {
+func (a *app) savePackageManifest(ctx context.Context, job auditJob, hash, resolved, manifest string) error {
 	if manifest == "" || auditReleaseSourceCommit(job.URL, resolved) != "" {
 		_, err := a.db.ExecContext(ctx, "DELETE FROM audit_patch_manifests WHERE job_id=? AND sha256=?", job.ID, hash)
 		return err
@@ -105,12 +117,13 @@ type patchMatch struct {
 // Mirrors of one listing count once. Multiple listings supplying the same
 // package/version, or conflicting manifests within one listing, need more
 // evidence. The decision covers both release revisions and their inspected bytes.
+// Exclude author credit from the decision fingerprint to preserve existing links.
 const patchMatchesSQL = `
 WITH current_files AS (
- SELECT m.id,m.name,m.revision,f.manifest AS patch_manifest,j.sha256,j.url
+ SELECT m.id,m.name,m.revision,json_remove(f.manifest,'$.author') AS patch_manifest,j.sha256,j.url
  FROM mods m JOIN audit_jobs j ON j.mod_id=m.id AND j.revision=m.revision
  JOIN audit_patch_manifests f ON f.job_id=j.id AND f.sha256=j.sha256
- WHERE EXISTS (
+ WHERE f.manifest->>'version' IS NOT NULL AND EXISTS (
    SELECT 1 FROM json_each(m.downloads_json) WHERE value->>'url'=j.url)
 ), packages AS (
  SELECT id,name,revision,min(patch_manifest) manifest,json_group_array(sha256 ORDER BY url) hashes
