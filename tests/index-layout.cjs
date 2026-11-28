@@ -96,6 +96,15 @@ async function screenshot(name) {
     if (['/', '/login', '/admin'].includes(url.pathname)) {body = files.get('index.html'); type = 'text/html';}
     else if (files.has(url.pathname.slice(1))) {body = files.get(url.pathname.slice(1)); type = url.pathname.endsWith('.png') ? 'image/png' : url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';}
     else if (url.pathname === '/api/session') body = Buffer.from(JSON.stringify({user: fixtureUser, csrf: 'test'}));
+    else if (url.pathname === '/api/tokens') body = Buffer.from('[]');
+    else if (url.pathname === '/api/mods/5/claim' && request.request.method === 'POST') {
+      Object.assign(catalog.find(m => m.id === 5), {user_id: fixtureUser.id, can_claim: false});
+      body = Buffer.from('{"ok":true}');
+    }
+    else if (url.pathname === '/api/mods/5' && request.request.method === 'DELETE') {
+      catalog = catalog.filter(m => m.id !== 5);
+      body = Buffer.from('{"ok":true}');
+    }
     else if (url.pathname === '/api/site') body = Buffer.from(JSON.stringify({current_thread: 'https://boards.4chan.org/mlp/thread/43715264'}));
     else if (url.pathname === '/api/admin/users') body = Buffer.from(JSON.stringify([{...fixtureUser, created_at: timestamp, mods: mods.length, votes: 0}]));
     else if (url.pathname === '/api/admin/patch-links') {
@@ -288,6 +297,21 @@ async function screenshot(name) {
   assert.equal(await evaluate("document.querySelector('#image-editor legend').textContent"), 'Image (optional)');
   await evaluate("document.querySelector('#field-name').value = 'No picture'; document.querySelector('#field-version').value = '1.0'; document.querySelector('#field-short_description').value = 'A mod without a picture'; document.querySelector('[data-filename]').value = 'mod.pck'; document.querySelector('[data-url]').value = 'https://example.org/mod.pck';");
   assert(await evaluate("document.querySelector('#mod-form').checkValidity()"), 'The add form requires an image');
+  catalog = [...mods, {...mods[2], id: 5, user_id: 99, name: 'Claim test', author: fixtureUser.username, can_claim: true}];
+  await evaluate("navigate('/mod/5')");
+  await until("Boolean(document.querySelector('[data-claim-mod=\"5\"]'))");
+  assert.equal(await evaluate("document.querySelector('[data-delete-mod]')"), null);
+  await evaluate("navigate('/account')");
+  await until("Boolean(document.querySelector('[data-claim-mod=\"5\"]'))");
+  await evaluate("document.querySelector('[data-claim-mod=\"5\"]').click()");
+  await until("Boolean(document.querySelector('[data-delete-mod=\"5\"]')) && !document.querySelector('[data-claim-mod]')");
+  await evaluate("window.confirm = message => (window.deletePrompt = message, false); document.querySelector('[data-delete-mod=\"5\"]').click()");
+  assert.match(await evaluate('window.deletePrompt'), /Claim test/);
+  assert(catalog.some(m => m.id === 5));
+  await evaluate("window.confirm = () => true; document.querySelector('[data-delete-mod=\"5\"]').click()");
+  await until("!document.querySelector('[data-delete-mod=\"5\"]') && Boolean(document.querySelector('#settings-form'))");
+  assert.equal(await evaluate('location.pathname'), '/account');
+  assert(!catalog.some(m => m.id === 5));
   fixtureUser = null;
   await call('Page.navigate', {url: 'http://he-mod-index.test/'}, session);
   await until("document.querySelectorAll('[data-index-mod]').length === 4");

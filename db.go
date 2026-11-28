@@ -37,7 +37,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 14
+const schemaVersion = 15
 
 func migrateDB(db *sql.DB) (err error) {
 	// Table rebuilds require foreign_keys to be disabled before the transaction.
@@ -196,6 +196,12 @@ func migrateDB(db *sql.DB) (err error) {
 		if _, err = tx.Exec(schemaV14); err != nil {
 			return err
 		}
+		version = 14
+	}
+	if version == 14 {
+		if _, err = tx.Exec(schemaV15); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("PRAGMA foreign_key_check")
 	if err != nil {
@@ -212,6 +218,16 @@ func migrateDB(db *sql.DB) (err error) {
 	}
 	return tx.Commit()
 }
+
+// Older imports used an admin owner plus a current source to identify site-managed listings.
+const schemaV15 = `
+CREATE TABLE IF NOT EXISTS unclaimed_imports (
+ mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE
+);
+INSERT OR IGNORE INTO unclaimed_imports(mod_id)
+ SELECT m.id FROM mods m JOIN users u ON u.id=m.user_id JOIN mod_sources s ON s.mod_id=m.id WHERE u.role='admin';
+PRAGMA user_version=15;
+`
 
 // Merged jobs keep their original listing ID and revision. They are outside
 // the worker queue and follow the redirect when listings are merged again.

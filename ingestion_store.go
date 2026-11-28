@@ -533,6 +533,9 @@ func (a *app) publishCandidate(ctx context.Context, id, owner int64, actor *iden
 		if err != nil {
 			return 0, err
 		}
+		if _, err = tx.Exec("INSERT INTO unclaimed_imports(mod_id) VALUES(?)", modID); err != nil {
+			return 0, err
+		}
 	} else {
 		bump := 0
 		if old.Version != in.Version || !sameReleaseDownloads(old.Downloads, in.Downloads) {

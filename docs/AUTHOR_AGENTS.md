@@ -91,7 +91,9 @@ listing's URLs on an anonymous thread import. Site-managed imports use the
 manifest, a named source post, or agreeing GitHub links, in that order. Imports
 without a credit display `Anonymous`. An account's anonymous display setting
 applies to personal listings and reviews. Public labels may be shared across
-listings and accounts. `user_id` identifies the owning account.
+listings and accounts. `user_id` identifies the owning account. In listing and
+detail responses, `can_claim: true` means the signed-in browser user can claim
+that thread import. Claiming ties ownership to the user's account ID.
 
 ## Release checks
 

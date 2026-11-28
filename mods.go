@@ -44,6 +44,9 @@ type mod struct {
 	ThumbnailURL   string             `json:"thumbnail_url"`
 	ImageCrop      cropRect           `json:"image_crop"`
 	SourceURL      string             `json:"source_url"`
+	CanClaim       bool               `json:"can_claim,omitempty"`
+
+	unclaimedImport bool
 }
 
 func validURL(s string) bool {
@@ -86,9 +89,9 @@ func (in *modInput) validate(id int64) error {
 
 // An admin account hosts thread imports. Its personal display preference
 // applies to its own submissions, while imports use the public release credit.
-const hideListingCredit = `u.anonymous=1 AND (u.role<>'admin' OR s.mod_id IS NULL)`
+const hideListingCredit = `u.anonymous=1 AND (u.role<>'admin' OR unclaimed.mod_id IS NULL)`
 
-const modSelect = `SELECT m.id,m.user_id,
+const modSelect = `SELECT m.id,m.user_id,(unclaimed.mod_id IS NOT NULL),
  CASE WHEN ` + hideListingCredit + ` THEN 'Anonymous'
       WHEN s.mod_id IS NOT NULL THEN COALESCE(NULLIF(s.author,''),'Anonymous') ELSE u.username END,
  m.name,m.version,m.game_version,m.download_url,m.downloads_json,m.repository_url,m.short_description,m.description,m.image_url,m.thumbnail_url,m.crop_x,m.crop_y,m.crop_size,m.created_at,m.updated_at,m.revision,
@@ -107,7 +110,7 @@ const modSelect = `SELECT m.id,m.user_id,
    HAVING count(DISTINCT f.manifest->>'author')=1
  ),'') END
  FROM mods m JOIN users u ON u.id=m.user_id LEFT JOIN users reviewer ON reviewer.id=m.approved_by
- LEFT JOIN mod_sources s ON s.mod_id=m.id `
+ LEFT JOIN mod_sources s ON s.mod_id=m.id LEFT JOIN unclaimed_imports unclaimed ON unclaimed.mod_id=m.id `
 
 type scanner interface{ Scan(...any) error }
 
@@ -115,7 +118,7 @@ func scanMod(s scanner) (mod, error) {
 	var m mod
 	var downloads, manifestAuthor string
 	var hidden bool
-	err := s.Scan(&m.ID, &m.UserID, &m.Author, &m.Name, &m.Version, &m.GameVersion, &m.DownloadURL, &downloads, &m.RepositoryURL, &m.ShortDescription, &m.Description, &m.ImageURL, &m.ThumbnailURL, &m.ImageCrop.X, &m.ImageCrop.Y, &m.ImageCrop.Size, &m.CreatedAt, &m.UpdatedAt, &m.Revision, &m.Approval, &m.ApprovedBy, &m.ApprovedAt, &m.Rating, &m.Upvotes, &m.Downvotes, &m.MyVote, &m.SourceURL, &hidden, &manifestAuthor)
+	err := s.Scan(&m.ID, &m.UserID, &m.unclaimedImport, &m.Author, &m.Name, &m.Version, &m.GameVersion, &m.DownloadURL, &downloads, &m.RepositoryURL, &m.ShortDescription, &m.Description, &m.ImageURL, &m.ThumbnailURL, &m.ImageCrop.X, &m.ImageCrop.Y, &m.ImageCrop.Size, &m.CreatedAt, &m.UpdatedAt, &m.Revision, &m.Approval, &m.ApprovedBy, &m.ApprovedAt, &m.Rating, &m.Upvotes, &m.Downvotes, &m.MyVote, &m.SourceURL, &hidden, &manifestAuthor)
 	if err == nil {
 		err = json.Unmarshal([]byte(downloads), &m.Downloads)
 	}
@@ -151,6 +154,7 @@ func (a *app) listMods(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m.CanClaim = m.claimableBy(i)
 		list = append(list, m)
 	}
 	if err = rows.Err(); err != nil {
@@ -179,6 +183,7 @@ func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	m.CanClaim = m.claimableBy(i)
 	list := []mod{m}
 	if err = a.attachAuditSummaries(list); err != nil {
 		return err
@@ -189,6 +194,48 @@ func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
 	}
 	return writeJSON(w, 200, list[0])
 }
+func (m mod) claimableBy(i identity) bool {
+	credit := strings.TrimSpace(m.Author)
+	return m.unclaimedImport && m.SourceURL != "" && i.User != nil && !i.Bearer && i.User.ID != m.UserID &&
+		usernamePattern.MatchString(credit) && !strings.EqualFold(credit, "Anonymous") && strings.EqualFold(credit, i.User.Username)
+}
+
+func (a *app) claimMod(w http.ResponseWriter, r *http.Request) error {
+	i, err := a.require(r, true)
+	if err != nil {
+		return err
+	}
+	id, err := idParam(r)
+	if err != nil {
+		return err
+	}
+	tx, err := a.beginWrite(i)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", i.User.ID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return problem(404, "Mod not found.")
+	}
+	if err != nil {
+		return err
+	}
+	if !m.claimableBy(i) {
+		return problem(403, "Only an unclaimed import credited to your username can be claimed.")
+	}
+	if _, err = tx.Exec("DELETE FROM unclaimed_imports WHERE mod_id=?", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE mods SET user_id=? WHERE id=?", i.User.ID, id); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
 func (a *app) createMod(w http.ResponseWriter, r *http.Request) error {
 	i, err := a.require(r, false)
 	if err != nil {

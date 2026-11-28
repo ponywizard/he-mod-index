@@ -122,6 +122,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("POST /api/mods", a.handle(a.createMod))
 	m.HandleFunc("PUT /api/mods/{id}", a.handle(a.updateMod))
 	m.HandleFunc("DELETE /api/mods/{id}", a.handle(a.deleteMod))
+	m.HandleFunc("POST /api/mods/{id}/claim", a.handle(a.claimMod))
 	m.HandleFunc("PUT /api/mods/{id}/vote", a.handle(a.vote))
 	m.HandleFunc("PUT /api/mods/{id}/approval", a.handle(a.approve))
 	m.HandleFunc("POST /api/mods/{id}/image", a.handle(a.uploadImage))
