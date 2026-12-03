@@ -23,7 +23,7 @@ def run(*args, **options):
 
 
 def ensure_audit_packages():
-    packages = ("bubblewrap", "apparmor-profiles", "python3-venv")
+    packages = ("bubblewrap", "apparmor-profiles", "python3-venv", "clamav", "clamav-freshclam")
     # dpkg-query returns 1 for an unknown package and may still list the others.
     query = subprocess.run(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Eflag}\t${db:Status-Status}\n", *packages],
                            text=True, capture_output=True)
@@ -186,15 +186,27 @@ def main():
     preflight_binary = tools / "preflight-index"
     atomic_copy(bundle / "he-mod-index", preflight_binary, 0o755)
     preflight = Path(tempfile.mkdtemp(prefix="he-audit-preflight-", dir=app))
-    os.chown(preflight, account.pw_uid, account.pw_gid)
     try:
-        run("systemd-run", "--quiet", "--wait", "--collect", "--pipe",
+        sample = preflight / "clean.gd"
+        sample.write_bytes(b"extends Node\n")
+        sample.chmod(0o644)
+        os.chown(preflight, account.pw_uid, account.pw_gid)
+        isolated = ["systemd-run", "--quiet", "--wait", "--collect", "--pipe",
             "--property=User=he-mod-index", "--property=Group=he-mod-index",
             "--property=NoNewPrivileges=true", "--property=PrivateTmp=true",
             "--property=PrivateDevices=true", "--property=ProtectSystem=strict",
             "--property=ProtectHome=true", "--property=CapabilityBoundingSet=",
-            "--property=RestrictSUIDSGID=true", "--property=ReadWritePaths=" + str(preflight),
-            str(preflight_binary), "audit", "regression", "--prepare", str(preflight), timeout=180)
+            "--property=RestrictSUIDSGID=true", "--property=ReadWritePaths=" + str(preflight)]
+        if values.get("AUDIT_CLAMAV_DB"):
+            isolated.append("--setenv=AUDIT_CLAMAV_DB=" + values["AUDIT_CLAMAV_DB"])
+        isolated.extend([str(preflight_binary), "audit"])
+        try:
+            result = json.loads(run(*isolated, "clamav", "--file", str(sample), timeout=150).stdout)
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError("Isolated ClamAV preflight failed. Check FreshClam updates. " + exc.stderr) from exc
+        if result["clamav"]["status"] != "no_detection":
+            raise RuntimeError("Isolated ClamAV preflight failed")
+        run(*isolated, "regression", "--prepare", str(preflight), timeout=180)
     finally:
         shutil.rmtree(preflight)
     # Credentials are outside the guest and readable only by root/service group.

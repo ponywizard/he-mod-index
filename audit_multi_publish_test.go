@@ -146,7 +146,8 @@ func TestMultiPublicationRevokesChangedBytesAndChecksCurrentRelease(t *testing.T
 		t.Fatal(err)
 	}
 	jobs, _ := a.readAuditJobs(m.ID)
-	if jobs[0].SHA256 != auditHash(newBytes) || jobs[0].ReportJSON != "" {
+	var latest auditReport
+	if jobs[0].SHA256 != auditHash(newBytes) || json.Unmarshal([]byte(jobs[0].ReportJSON), &latest) != nil || latest.State != "scan_only" || latest.SHA256 != auditHash(newBytes) {
 		t.Fatal("old bytes retained review")
 	}
 	if projectAuditReport(m, jobs[0], time.Now().Unix()).MultiPass != nil {
@@ -208,7 +209,8 @@ func TestMultiPublicationRejectsReleaseChangedDuringValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs, _ := a.readAuditJobs(m.ID)
-	if jobs[0].State != "failed" || jobs[0].ReportJSON != "" || !strings.Contains(jobs[0].Error, "Release changed") {
+	public := projectAuditReport(m, jobs[0], time.Now().Unix())
+	if jobs[0].State != "failed" || public.MultiPass != nil || public.ModelReviewed || public.Fresh || !strings.Contains(jobs[0].Error, "Release changed") {
 		t.Fatal("published after release changed")
 	}
 }
@@ -251,7 +253,8 @@ func TestPipelineMultiStepOnlyForUnchargedLimits(t *testing.T) {
 					t.Fatal("paid size-limited artifact was reviewed again")
 				}
 			} else {
-				if steps != 1 || jobs[0].State != "pending" || jobs[0].NextCheckAt != 0 || jobs[0].ReportJSON != "" {
+				public := projectAuditReport(m, jobs[0], time.Now().Unix())
+				if steps != 1 || jobs[0].State != "pending" || jobs[0].NextCheckAt != 0 || public.Status != "queued" || public.ClamAV == nil || public.MultiPass != nil || public.ModelReviewed {
 					t.Fatal("partial multi-pass not scheduled for continuation", jobs[0])
 				}
 			}

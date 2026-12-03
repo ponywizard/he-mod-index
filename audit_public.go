@@ -22,6 +22,7 @@ type auditPublicSummary struct {
 }
 
 type auditPublicReport struct {
+	ClamAV        *auditClamScan      `json:"clamav,omitempty"`
 	MultiPass     *auditMultiCoverage `json:"multi_pass,omitempty"`
 	Version       string              `json:"version"`
 	Revision      int64               `json:"revision"`
@@ -74,7 +75,9 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	}
 	jobStatus := p.Status
 	var r auditReport
-	if json.Unmarshal([]byte(j.ReportJSON), &r) != nil || r.SHA256 != j.SHA256 || r.Error != "" || r.ValidationVersion != auditValidationVersion || (r.State != "red_flag" && r.State != "incomplete" && r.Result == nil) {
+	err := json.Unmarshal([]byte(j.ReportJSON), &r)
+	scanOnly := r.State == "scan_only" && j.State != "done" && r.ClamAV != nil
+	if err != nil || r.SHA256 != j.SHA256 || r.Error != "" || r.ValidationVersion != auditValidationVersion || (r.State != "red_flag" && r.State != "incomplete" && !scanOnly && r.Result == nil) {
 		p.State = "incomplete"
 		p.Status = "review_failed"
 		p.Summary = "A validated report is unavailable."
@@ -86,8 +89,17 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	if validURL(r.ResolvedURL) {
 		p.ResolvedURL = r.ResolvedURL
 	}
+	p.ClamAV = r.ClamAV
+	if scanOnly {
+		p.State, p.Summary = j.State, j.Error
+		if r.Issues != nil {
+			p.Issues = r.Issues
+		}
+		return p
+	}
 	p.MultiPass = r.MultiPass
-	p.Complete = r.MultiPass == nil && len(r.Issues) == 0 && (r.State == "findings" || r.State == "no_findings")
+	scanComplete := p.ClamAV.noDetection()
+	p.Complete = scanComplete && r.MultiPass == nil && len(r.Issues) == 0 && (r.State == "findings" || r.State == "no_findings")
 	p.Status = "reviewed"
 	p.ModelReviewed = r.Result != nil
 	if !p.ModelReviewed {
@@ -105,7 +117,10 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 		p.Summary = r.Result.Summary
 		p.Findings = r.Result.Findings
 	}
-	if r.State == "red_flag" {
+	if p.ClamAV != nil && p.ClamAV.Status == "detected" {
+		p.State, p.Status, p.Complete = "red_flag", "clamav_detected", false
+		p.Summary = "ClamAV detected a threat in this download."
+	} else if r.State == "red_flag" {
 		p.Status = "encrypted"
 		p.Summary = "Encrypted content blocks source review."
 	} else if auditPreflightIncomplete(r) {
@@ -118,6 +133,9 @@ func projectAuditReport(m mod, j auditJob, now int64) auditPublicReport {
 	} else if r.Result == nil {
 		p.Status = "unreadable"
 		p.Summary = "No readable source files were available; no model review was performed."
+	}
+	if !scanComplete && p.State == "no_findings" {
+		p.State, p.Status = "incomplete", "clamav_incomplete"
 	}
 	if !p.Fresh && p.Current && j.State == "done" {
 		p.Status = "stale"

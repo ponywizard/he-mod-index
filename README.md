@@ -883,6 +883,25 @@ are re-fetched after 24 hours so same-URL replacements cannot indefinitely retai
 an old verdict. The public green icon expires when that download check expires.
 All download URLs must have current complete coverage before a release is green.
 
+Each download check streams the exact hashed bytes to ClamAV in a separate
+networkless Bubblewrap sandbox. The scanner uses the host's FreshClam signatures
+read-only. Reports record the engine, daily database version and any matched
+signature. ClamAV checks the download using its supported formats. The Godot
+inspector separately tracks opaque, encrypted and omitted package members.
+A detection raises a red flag before cached or paid source review.
+Reported scan limits, scanner failures and missing scan evidence prevent green coverage
+and automatic editorial changes. Source review can still report independent
+findings. Older reports gain a scan on the next ordinary download check.
+
+On Ubuntu, install `clamav` and `clamav-freshclam`. Check the background updater
+with `systemctl status clamav-freshclam`. An active updater owns its log lock and
+handles updates on behalf of the scanner. The worker expects FreshClam's main,
+daily and bytecode databases. Set `AUDIT_CLAMAV_DB` if their directory differs
+from the Ubuntu default. The scanner rejects definitions older than seven days.
+To test a file with the worker's isolation and signatures, run
+`./he-mod-index audit clamav --file /path/to/package`. It prints the SHA-256 and
+scan result and requires no site database or API key.
+
 ```sh
 DATA_DIR=/path/to/existing/data ./he-mod-index audit process --queue-only
 DATA_DIR=/path/to/existing/data ./he-mod-index audit process --limit 1 --budget 20 \

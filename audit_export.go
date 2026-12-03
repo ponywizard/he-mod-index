@@ -50,6 +50,18 @@ func auditReportText(m mod, reports []auditPublicReport) string {
 		if p.CheckedAt > 0 {
 			fmt.Fprintf(&b, "Downloaded: %s\n", time.Unix(p.CheckedAt, 0).UTC().Format(time.RFC3339))
 		}
+		if s := p.ClamAV; s != nil {
+			fmt.Fprintf(&b, "ClamAV: %s", strings.ReplaceAll(s.Status, "_", " "))
+			if s.Engine != "" {
+				fmt.Fprintf(&b, " (engine %s, daily database %s)", s.Engine, s.DailyVersion)
+			}
+			if s.Signature != "" {
+				fmt.Fprintf(&b, " — %s", s.Signature)
+			}
+			b.WriteByte('\n')
+		} else if p.SHA256 != "" {
+			b.WriteString("ClamAV: no scan recorded\n")
+		}
 		if !p.Fresh {
 			b.WriteString("This check is stale or unfinished. Verify the current download bytes before applying this report.\n")
 		}

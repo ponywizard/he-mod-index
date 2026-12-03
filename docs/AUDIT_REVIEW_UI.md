@@ -10,11 +10,11 @@ image gallery. Opening a direct review link expands that disclosure.
 
 | Icon | Label / tooltip meaning |
 | --- | --- |
-| ✅ | Automated static review completed with no findings in the inspected code. |
+| ✅ | ClamAV found no threat and source review completed with no findings. |
 | ⚠️ | Automated review found concerns. Open the report for evidence and coverage. |
 | ⏳ | Queued for an automated review. |
 | ❓ | Not reviewed, running, incomplete, or an earlier release was reviewed. Explain which in the tooltip. |
-| 🚩 | Encrypted content or a serious security finding. Open the report before downloading. |
+| 🚩 | ClamAV detection, encrypted content or a serious security finding. Open the report before downloading. |
 
 Do not say “safe” or “approved.” The existing human approval check stays separate.
 Use visible labels inside the disclosure, an accessible name on the index link,
@@ -30,11 +30,13 @@ The collapsed summary is only the icon and **Agent Security Review**. Inside:
 - Findings with severity, explanation, file/line and quoted evidence; escape all
   model/package text and do not interpret it as HTML or commands.
 - Reviewed release, date, model/reasoning, exact artifact SHA-256 and scope.
+- ClamAV outcome for those bytes, engine and daily signature database version,
+  and the signature for a match. A missing or inconclusive scan blocks green.
 - Omitted/unsupported components and the static-review limitation. Recovery of
   scenes does not clear unrelated opaque textures, scripts or native binaries.
 
 Choose the icon from validated results and coverage, not model-written prose:
-encrypted or validated high/critical findings → 🚩; other findings → ⚠️;
+ClamAV detection, encrypted content or validated high/critical findings → 🚩; other findings → ⚠️;
 queued → ⏳; other incomplete/missing/stale coverage → ❓; complete with no findings → ✅.
 For multiple downloads, a green release icon requires complete coverage of every
 current downloadable artifact. A stale report remains readable but cannot lend a

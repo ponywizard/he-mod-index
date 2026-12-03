@@ -73,6 +73,7 @@ type auditModelResult struct {
 }
 type auditReport struct {
 	packageManifest      string              // Derived locally from the inspected bytes for the current job.
+	ClamAV               *auditClamScan      `json:"clamav,omitempty"`
 	MultiPass            *auditMultiCoverage `json:"multi_pass,omitempty"`
 	Policy               string              `json:"policy"`
 	SHA256               string              `json:"sha256"`

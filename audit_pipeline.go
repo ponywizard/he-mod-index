@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -98,6 +99,7 @@ type auditPipelineDeps struct {
 	CachedReview func(context.Context, string) (auditReport, bool, error)
 	Resolve      func(context.Context, string) (string, error)
 	Fetch        func(context.Context, string) ([]byte, error)
+	Scan         func(context.Context, []byte) (auditClamScan, error)
 	Inspect      func(context.Context, string) (auditInspection, error)
 	Review       func(context.Context, auditInspection, auditContext) (auditReport, error)
 }
@@ -163,6 +165,30 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 	if _, err = a.db.ExecContext(ctx, `UPDATE audit_jobs SET sha256=?,checked_at=?,report_json='',error='' WHERE id=?`, hash, checked, j.ID); err != nil {
 		return err
 	}
+	scan, scanErr := deps.Scan(ctx, b)
+	if scanErr != nil {
+		log.Printf("audit job %d ClamAV scan: %v", j.ID, scanErr)
+		scan = auditClamScan{Status: "unavailable"}
+	}
+	publish := func(r auditReport) error {
+		r.ClamAV = &scan
+		return a.storeAuditJobReport(ctx, j, r, resolved, hash, checked)
+	}
+	local := auditReport{SHA256: hash, ResolvedURL: resolved, ValidationVersion: auditValidationVersion, ClamAV: &scan}
+	if scan.Status == "detected" {
+		local.State = "red_flag"
+		return publish(local)
+	}
+	// Keep the independent scan visible even if source review fails, hits its
+	// spending cap or needs another invocation to finish a multi-pass review.
+	local.State = "scan_only"
+	encoded, err := json.Marshal(local)
+	if err != nil {
+		return err
+	}
+	if _, err = a.db.ExecContext(ctx, `UPDATE audit_jobs SET report_json=? WHERE id=? AND sha256=?`, string(encoded), j.ID, hash); err != nil {
+		return err
+	}
 	if !auditPackageSupported(b, resolved) {
 		return fail("Download needs a direct package or source link (PCK, ZIP, GDScript or Python). Webpages and media previews cannot be reviewed as code.")
 	}
@@ -181,7 +207,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 			}
 			latest.ArtifactURL = j.URL
 			cached.MetadataCurrent = cached.ContextSHA256 == auditContextHash(latest)
-			return a.storeAuditJobReport(ctx, j, cached, resolved, hash, checked)
+			return publish(cached)
 		}
 	}
 	temp, err := os.MkdirTemp("", "he-pipeline-")
@@ -256,12 +282,12 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 			}
 			latest.ArtifactURL = j.URL
 			verified.MetadataCurrent = verified.ContextSHA256 == auditContextHash(latest)
-			return a.storeAuditJobReport(ctx, j, verified, resolved, hash, checked)
+			return publish(verified)
 		}
 		if progress.Terminal {
 			return fail(auditStopCode(progress.Error, "multipass_stopped"))
 		}
-		_, e = a.db.ExecContext(ctx, "UPDATE audit_jobs SET state='pending',report_json='',error='',next_check_at=0 WHERE id=? AND sha256=?", j.ID, hash)
+		_, e = a.db.ExecContext(ctx, "UPDATE audit_jobs SET state='pending',error='',next_check_at=0 WHERE id=? AND sha256=?", j.ID, hash)
 		return e
 	}
 	// Recheck the saved result against exact evidence, even on a cache hit.
@@ -275,7 +301,7 @@ func (a *app) processAuditJob(ctx context.Context, j auditJob, deps auditPipelin
 		return fail(auditStopCode(err.Error(), "saved_evidence_invalid"))
 	}
 	verified.MetadataCurrent = r.ContextSHA256 == auditContextHash(c)
-	return a.storeAuditJobReport(ctx, j, verified, resolved, hash, checked)
+	return publish(verified)
 }
 
 func (a *app) storeAuditJobReport(ctx context.Context, j auditJob, verified auditReport, resolved, hash string, checked int64) error {
@@ -297,7 +323,7 @@ func (a *app) storeAuditJobReport(ctx context.Context, j auditJob, verified audi
 }
 
 func (a *app) applyAuditMetadata(ctx context.Context, j auditJob, r auditReport) error {
-	if r.MultiPass != nil || r.State != "no_findings" || len(r.Issues) != 0 || r.Result == nil || r.MetadataError != "" || !r.MetadataCurrent || len(r.Context.Listing.Downloads) != 1 {
+	if !r.ClamAV.noDetection() || r.MultiPass != nil || r.State != "no_findings" || len(r.Issues) != 0 || r.Result == nil || r.MetadataError != "" || !r.MetadataCurrent || len(r.Context.Listing.Downloads) != 1 {
 		return nil
 	}
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -538,7 +564,7 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	if err = a.queueCompletedMultiReviews(ctx); err != nil {
 		return err
 	}
-	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload, CachedReview: a.completedMultiReview}
+	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload, Scan: sandboxClamScan, CachedReview: a.completedMultiReview}
 	deps.MultiStep = func(ctx context.Context, file string, current auditContext) (auditMultiReport, error) {
 		args := []string{"--file", file, "--mod", fmt.Sprint(current.ModID), "--url", current.ArtifactURL, "--budget", fmt.Sprintf("%.6f", *budget), "--allowance", fmt.Sprint(automaticPlanUSD), "--steps", "1"}
 		if *gdre != "" {

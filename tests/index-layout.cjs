@@ -51,6 +51,7 @@ const mods = [
 for (const m of mods) m.security_review = {state: ['no_findings', 'findings', 'incomplete', 'red_flag'][m.id - 1], complete: m.id === 1, total: 1, reviewed: 1};
 mods[2].security_review.progress = 'queued';
 const auditFixture = {summary: {state: 'findings', complete: false}, reports: [{version:'1.2.0', url:'https://example.org/mod.pck', current_release:true, fresh:true, sha256:'a'.repeat(64), checked_at:timestamp, reviewed_at:timestamp, model:'gpt-6.2-sol', reasoning:'xhigh', state:'findings', complete:false, summary:'A suspicious call.', scope:'Static review only.', issues:[{path:'native.dll',detail:'Opaque content remains.'}], findings:[{severity:'high',title:'Example finding',detail:'<img src=x onerror="window.unsafe=true">',evidence:[{path:'main.gd',line:2,quote:'<script>window.unsafe=true</script>'}]}]}]};
+auditFixture.reports[0].clamav = {status:'no_detection',engine:'1.4.3',daily_version:'28200'};
 auditFixture.reports[0].multi_pass = {source_passes:2,cross_file_completed:true,open_questions:['<img src=x onerror="window.unsafe=true"> Check host validation.']};
 auditFixture.reports[0].resolved_url = 'https://codeload.github.com/o/r/zip/' + 'a'.repeat(40);
 auditFixture.reports[0].issues.push({path:'release',code:'release_source_only',detail:'Release binaries remain unverified.'});
@@ -195,6 +196,7 @@ async function screenshot(name) {
   assert.equal(await evaluate('window.unsafe'), undefined);
   assert.equal(await evaluate("document.querySelector('[data-audit-recheck]')"), null);
   assert.equal(await evaluate("document.querySelector('.audit-coverage').open"), false);
+  assert.match(await evaluate("document.querySelector('.audit-artifact').textContent"), /ClamAV · No threat detected · Engine 1\.4\.3 · Daily database 28200/);
   assert.match(await evaluate("document.querySelector('.audit-coverage > summary').textContent"), /Coverage details/);
   assert.equal(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).icon"), '❓');
   assert.match(await evaluate("auditStatus({state:'incomplete',progress:'inspection_limit'}).text"), /no model review/);

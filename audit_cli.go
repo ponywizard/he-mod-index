@@ -316,7 +316,7 @@ func runAudit(ctx context.Context, args []string, out io.Writer) error {
 		return runAuditRecovery(ctx, args[1:], out)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: audit process|database|resolve|fetch|inspect|size|multipass|recover|review|compare|regression|revalidate|status [flags]; see README")
+		return errors.New("usage: audit process|database|resolve|fetch|clamav|inspect|size|multipass|recover|review|compare|regression|revalidate|status [flags]; see README")
 	}
 	fs := flag.NewFlagSet("audit "+args[0], flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -351,6 +351,19 @@ func runAudit(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("--model and --reasoning require audit compare; normal reviews use Astra high")
 	}
 	switch args[0] {
+	case "clamav":
+		if *file == "" {
+			return errors.New("clamav requires --file")
+		}
+		b, err := auditReadFile(*file, auditMaxPackage)
+		if err != nil {
+			return err
+		}
+		scan, err := sandboxClamScan(ctx, b)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"sha256": auditHash(b), "clamav": scan})
 	case "resolve":
 		if *raw == "" {
 			return errors.New("resolve requires --url")

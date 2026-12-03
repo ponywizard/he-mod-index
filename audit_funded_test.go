@@ -71,6 +71,9 @@ func TestQueueFundedPlanPreservesLedgerAndPaidAttempts(t *testing.T) {
 	if err = os.Remove(filepath.Join(multi, "pass-01.attempt.json")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = a.db.Exec(`UPDATE audit_jobs SET report_json=json_object('state','scan_only','sha256',sha256,'clamav',json_object('status','no_detection')) WHERE id=?`, j.ID); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("DATA_DIR", a.cfg.DataDir)
 	t.Setenv("INGEST_BUDGET_USD", "38.50")
 	var out bytes.Buffer

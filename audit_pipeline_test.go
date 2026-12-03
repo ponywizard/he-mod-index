@@ -23,6 +23,9 @@ func pipelineFixture(t *testing.T) (*app, *testClient, mod, []byte, auditPipelin
 	b := auditTestZip(t, []string{"main.gd"}, []string{"extends Node\n"})
 	deps := auditPipelineDeps{
 		Fetch: func(context.Context, string) ([]byte, error) { return b, nil },
+		Scan: func(context.Context, []byte) (auditClamScan, error) {
+			return auditClamScan{Status: "no_detection", Engine: "1.4.3", DailyVersion: "28000"}, nil
+		},
 		Inspect: func(_ context.Context, path string) (auditInspection, error) {
 			b, err := os.ReadFile(path)
 			return inspectAuditBytes(b), err

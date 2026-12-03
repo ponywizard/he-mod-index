@@ -71,7 +71,7 @@ func (a *app) queueFundedAuditPlan(ctx context.Context, hash string, ceiling int
 		return errors.New("plan already has a reservation")
 	}
 	j, err := scanAuditJob(tx.QueryRowContext(ctx, auditJobSelect+`WHERE mod_id=? AND revision=? AND url=? AND sha256=?
-		AND state='failed' AND report_json='' AND error IN ('shared_budget','plan_allowance',?)
+		AND state='failed' AND (report_json='' OR json_extract(NULLIF(report_json,''),'$.state')='scan_only') AND error IN ('shared_budget','plan_allowance',?)
 		AND EXISTS(SELECT 1 FROM mods m,json_each(m.downloads_json) d WHERE m.id=audit_jobs.mod_id AND m.revision=audit_jobs.revision AND json_extract(d.value,'$.url')=audit_jobs.url)`, p.Context.ModID, p.Context.Revision, p.Context.ArtifactURL, hash, legacyMultiStop))
 	if err != nil {
 		return fmt.Errorf("no eligible failed current download: %w", err)
