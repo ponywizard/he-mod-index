@@ -12,7 +12,7 @@ import (
 )
 
 // The production poller and audit worker read the same operator ceiling.
-const maxProductionAuditUSD = 38.50
+const maxProductionAuditUSD = 58.50
 const automaticPlanUSD = 6
 
 func productionAuditCeiling() (float64, error) {

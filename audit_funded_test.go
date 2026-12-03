@@ -84,7 +84,7 @@ func TestQueueFundedPlanPreservesLedgerAndPaidAttempts(t *testing.T) {
 }
 
 func TestProductionAuditBudgetIsExplicitAndBounded(t *testing.T) {
-	for _, cfg := range []string{"0", "NaN", "-1", "38.51", "+Inf", "broken"} {
+	for _, cfg := range []string{"0", "NaN", "-1", "58.51", "+Inf", "broken"} {
 		t.Setenv("INGEST_BUDGET_USD", cfg)
 		if _, err := productionAuditCeiling(); err == nil {
 			t.Fatal(cfg)
@@ -99,15 +99,15 @@ func TestProductionAuditBudgetIsExplicitAndBounded(t *testing.T) {
 	for _, tc := range []struct {
 		cfg     string
 		allowed bool
-	}{{"20", false}, {"38.50", true}} {
+	}{{"38.50", false}, {"58.50", true}} {
 		t.Setenv("INGEST_BUDGET_USD", tc.cfg)
 		ctx := context.Background()
-		err := runAuditPipeline(ctx, []string{"--budget", "38.50", "--queue-only"}, io.Discard)
+		err := runAuditPipeline(ctx, []string{"--budget", "58.50", "--queue-only"}, io.Discard)
 		if (err == nil) != tc.allowed {
 			t.Fatal(tc, err)
 		}
 		// A valid budget passes argument validation and reaches the missing file.
-		err = runAuditMulti(ctx, []string{"--budget", "38.50", "--file", filepath.Join(t.TempDir(), "missing"), "--context", "unused", "--prepare-only"}, io.Discard)
+		err = runAuditMulti(ctx, []string{"--budget", "58.50", "--file", filepath.Join(t.TempDir(), "missing"), "--context", "unused", "--prepare-only"}, io.Discard)
 		if tc.allowed && !os.IsNotExist(err) || !tc.allowed && (err == nil || !strings.Contains(err.Error(), "configured shared ceiling")) {
 			t.Fatal(tc, err)
 		}

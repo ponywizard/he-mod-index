@@ -51,7 +51,7 @@
   content is immediately red-flagged; unsupported or omitted code is incomplete.
   Hash exact artifacts and retain attempt markers so crashes cannot silently
   repeat paid reviews. Reuse the ingestion usage ledger and the configured cumulative
-  cap ($38.50 in production); never reset spend or create an independent live audit budget.
+  cap (at most $58.50 in production); never reset spend or create an independent live audit budget.
 - Audit metadata uses current operator edits and accepted history as context.
   Apply editorial proposals automatically only for a complete, single-download
   review with no findings and a still-matching context fingerprint. Hold other

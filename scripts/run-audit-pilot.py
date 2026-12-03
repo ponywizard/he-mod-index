@@ -100,7 +100,7 @@ def main():
     raw_env = read_regular(Path("/etc/he-mod-index.env"), 1 << 20)
     config = env_values(raw_env)
     production_cap = decimal.Decimal(config.get("INGEST_BUDGET_USD", "0"))
-    if production_cap not in (decimal.Decimal("20"), decimal.Decimal("38.50")):
+    if not production_cap.is_finite() or not 20 <= production_cap <= decimal.Decimal("58.50"):
         raise RuntimeError("Expected the configured production cap; configuration was not changed")
     env = {"PATH": "/usr/bin:/bin", "DATA_DIR": "/srv/he-mod-index/data"}
     for key in ("OPENAI_KEY", "OPENAI_API_KEY"):
@@ -250,7 +250,7 @@ def run_regression(bundle, manifest, blobs, check_only):
     raw_env = read_regular(Path("/etc/he-mod-index.env"), 1 << 20)
     config = env_values(raw_env)
     production_cap = decimal.Decimal(config.get("INGEST_BUDGET_USD", "0"))
-    if production_cap not in (decimal.Decimal("20"), decimal.Decimal("38.50")):
+    if not production_cap.is_finite() or not 20 <= production_cap <= decimal.Decimal("58.50"):
         raise RuntimeError("Expected the configured production cap; no configuration was changed")
     env = {"PATH": "/usr/bin:/bin", "DATA_DIR": "/srv/he-mod-index/data"}
     for key in ("OPENAI_KEY", "OPENAI_API_KEY"):
