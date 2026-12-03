@@ -201,7 +201,7 @@ def main():
             isolated.append("--setenv=AUDIT_CLAMAV_DB=" + values["AUDIT_CLAMAV_DB"])
         isolated.extend([str(preflight_binary), "audit"])
         try:
-            result = json.loads(run(*isolated, "clamav", "--file", str(sample), timeout=150).stdout)
+            result = json.loads(run(*isolated, "clamav", "--file", str(sample), timeout=390).stdout)
         except subprocess.CalledProcessError as exc:
             raise RuntimeError("Isolated ClamAV preflight failed. Check FreshClam updates. " + exc.stderr) from exc
         if result["clamav"]["status"] != "no_detection":

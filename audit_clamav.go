@@ -74,7 +74,9 @@ func sandboxClamScan(ctx context.Context, data []byte) (auditClamScan, error) {
 		"--database=/db", "--official-db-only", "--fail-if-cvd-older-than=7", "--no-summary", "--stdout",
 		"--tempdir=/tmp", fmt.Sprint("--max-filesize=", auditMaxExpanded), fmt.Sprint("--max-scansize=", auditMaxPackage+auditMaxExpanded),
 		"--max-scantime=0", "--alert-exceeds-max", "-")
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	// Fresh signature loads can spend several minutes waiting on swap on
+	// the single-core production VPS. prlimit bounds actual CPU separately.
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/prlimit", args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
