@@ -50,8 +50,10 @@
   networkless, read-only worker with no keys or database mounted. Encrypted
   content is immediately red-flagged; unsupported or omitted code is incomplete.
   Hash exact artifacts and retain attempt markers so crashes cannot silently
-  repeat paid reviews. Reuse the ingestion usage ledger and the configured cumulative
-  cap (at most $80 in production); never reset spend or create an independent live audit budget.
+  repeat paid reviews. Reuse the ingestion usage ledger and the configured
+  production limit. Its optional rolling 31-day window retains all historical
+  spend and counts open plan balances across windows. Never reset the ledger
+  or create an independent live audit budget.
 - Audit metadata uses current operator edits and accepted history as context.
   Apply editorial proposals automatically only for a complete, single-download
   review with no findings and a still-matching context fingerprint. Hold other

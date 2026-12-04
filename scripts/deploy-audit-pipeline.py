@@ -165,8 +165,8 @@ def main():
         if sep:
             values[key.strip()] = value.strip().strip("\"'")
     ceiling = decimal.Decimal(values.get("INGEST_BUDGET_USD", "0"))
-    if not ceiling.is_finite() or not 0 < ceiling <= decimal.Decimal("80"):
-        raise RuntimeError("Expected a positive configured OpenAI cap at or below $80")
+    if not ceiling.is_finite() or ceiling <= 0:
+        raise RuntimeError("Expected a positive configured OpenAI cap")
     account = pwd.getpwnam("he-mod-index")
     if options.repair_locks:
         with service_lock(data / "ingest.lock", account), service_lock(data / "audit-pipeline.lock", account):

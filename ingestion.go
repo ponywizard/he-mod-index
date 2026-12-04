@@ -45,7 +45,14 @@ func parseIngest(args []string, out io.Writer) (ingestOptions, error) {
 	fs.StringVar(&o.from, "from", "", "staging SQLite database for merge")
 	fs.StringVar(&o.labels, "labels", "", "eval JSON: array of {post_id,release}")
 	fs.Int64Var(&o.owner, "owner", 0, "existing admin owner ID (0 stages only, or summarizes/backfills all imports)")
-	fs.Float64Var(&o.budget, "budget", 5, "cumulative API spending cap in USD for this database")
+	defaultBudget := 5.0
+	if os.Getenv("INGEST_BUDGET_USD") != "" {
+		var err error
+		if defaultBudget, err = productionAuditCeiling(); err != nil {
+			return o, err
+		}
+	}
+	fs.Float64Var(&o.budget, "budget", defaultBudget, "shared API spending cap in USD for this database")
 	fs.BoolVar(&o.collectOnly, "collect-only", false, "collect source posts without API calls or publication")
 	fs.Usage = func() {
 		fmt.Fprintln(out, "Usage: he-mod-index ingest hydrate|poll|process|status|eval|merge|summarize|images|prune [flags]\nUses DATA_DIR. hydrate collects archive threads; poll discovers and reads live threads.\nprocess resumes saved work; eval measures classifier recall/precision on labeled posts.")
@@ -67,8 +74,8 @@ func parseIngest(args []string, out io.Writer) (ingestOptions, error) {
 	if o.imageMod < 0 || (o.imageMod > 0 || o.coverMissing) && o.command != "images" {
 		return o, errors.New("--mod and --cover-missing require images; mod must be nonnegative")
 	}
-	if o.budget <= 0 || o.budget > 1000 || o.owner < 0 {
-		return o, errors.New("budget must be >0 and <=1000; owner must be nonnegative")
+	if !validBudgetUSD(o.budget) || o.owner < 0 {
+		return o, errors.New("budget must be a positive, representable USD amount; owner must be nonnegative")
 	}
 	if _, err := time.Parse("2006-01-02", o.start); err != nil {
 		return o, errors.New("start must be YYYY-MM-DD")
@@ -401,6 +408,9 @@ func (a *app) ingestionStatus(out io.Writer) error {
 		return err
 	}
 	stats["api_spent_or_reserved_usd"] = float64(spent) / 1e6
+	if err := addBudgetCycleStatus(context.Background(), a.db, stats); err != nil {
+		return err
+	}
 	return json.NewEncoder(out).Encode(stats)
 }
 func (a *app) runIngest(ctx context.Context, o ingestOptions, out io.Writer) error {
@@ -432,7 +442,7 @@ func (a *app) runIngest(ctx context.Context, o ingestOptions, out io.Writer) err
 		return a.ingestionStatus(out)
 	}
 	if o.command == "summarize" {
-		c, err := newModelClient(a, o.extractModel, int64(o.budget*1e6), o.envFile)
+		c, err := newProductionModelClient(a, o.extractModel, int64(o.budget*1e6), o.envFile)
 		if err != nil {
 			return err
 		}
@@ -465,7 +475,7 @@ func (a *app) runIngest(ctx context.Context, o ingestOptions, out io.Writer) err
 	if o.collectOnly {
 		return a.ingestionStatus(out)
 	}
-	c, err := newModelClient(a, o.model, int64(o.budget*1e6), o.envFile)
+	c, err := newProductionModelClient(a, o.model, int64(o.budget*1e6), o.envFile)
 	if err != nil {
 		return err
 	}
@@ -475,7 +485,7 @@ func (a *app) runIngest(ctx context.Context, o ingestOptions, out io.Writer) err
 	if err = a.classifyPending(ctx, c); err != nil {
 		return err
 	}
-	extractor, err := newModelClient(a, o.extractModel, int64(o.budget*1e6), o.envFile)
+	extractor, err := newProductionModelClient(a, o.extractModel, int64(o.budget*1e6), o.envFile)
 	if err != nil {
 		return err
 	}

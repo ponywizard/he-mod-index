@@ -87,7 +87,7 @@ func TestQueueFundedPlanPreservesLedgerAndPaidAttempts(t *testing.T) {
 }
 
 func TestProductionAuditBudgetIsExplicitAndBounded(t *testing.T) {
-	for _, cfg := range []string{"0", "NaN", "-1", "80.01", "+Inf", "broken"} {
+	for _, cfg := range []string{"0", "NaN", "-1", "1e22", "+Inf", "broken"} {
 		t.Setenv("INGEST_BUDGET_USD", cfg)
 		if _, err := productionAuditCeiling(); err == nil {
 			t.Fatal(cfg)
@@ -102,7 +102,7 @@ func TestProductionAuditBudgetIsExplicitAndBounded(t *testing.T) {
 	for _, tc := range []struct {
 		cfg     string
 		allowed bool
-	}{{"58.50", false}, {"80", true}} {
+	}{{"58.50", false}, {"80", true}, {"80.01", true}} {
 		t.Setenv("INGEST_BUDGET_USD", tc.cfg)
 		ctx := context.Background()
 		err := runAuditPipeline(ctx, []string{"--budget", "80", "--queue-only"}, io.Discard)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const legacyMultiStop = "Multi-pass review could not complete within its limits or failed validation. Existing attempts are retained."
@@ -61,9 +62,16 @@ func (a *app) queueFundedAuditPlan(ctx context.Context, hash string, ceiling int
 	defer tx.Rollback()
 	var held bool
 	var committed int64
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM settings WHERE key=?),
-		COALESCE(SUM(COALESCE(actual_micros,reserved_micros)),0) FROM ingest_usage`,
-		"audit_multi_hold:"+auditMultiPolicy+":"+hash).Scan(&held, &committed)
+	cycle, err := configuredBudgetCycle()
+	if err != nil {
+		return err
+	}
+	ceiling, err = effectiveBudget(ceiling)
+	if err != nil {
+		return err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM settings WHERE key=?), (`+budgetUsageSQL+`)`,
+		"audit_multi_hold:"+auditMultiPolicy+":"+hash, cycle.start(time.Now())).Scan(&held, &committed)
 	if err != nil {
 		return err
 	}

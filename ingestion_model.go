@@ -20,7 +20,8 @@ import (
 type modelClient struct {
 	app            *app
 	key, model     string
-	budget         int64 // USD millionths; cumulative across runs in this database.
+	budget         int64 // USD millionths, shared across processes.
+	cycle          budgetCycle
 	client         *http.Client
 	endpoint       string
 	reasoning      string
@@ -73,6 +74,10 @@ func modelPriceForInput(model string, inputTokens int64) modelPrice {
 }
 
 func newModelClient(a *app, model string, budget int64, envFile string) (*modelClient, error) {
+	budget, err := effectiveBudget(budget)
+	if err != nil {
+		return nil, err
+	}
 	key := os.Getenv("OPENAI_KEY")
 	if key == "" {
 		key = os.Getenv("OPENAI_API_KEY")

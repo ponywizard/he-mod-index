@@ -445,7 +445,8 @@ func reviewAudit(ctx context.Context, client *modelClient, cache string, in audi
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return r, err
 	}
-	marker, err := os.OpenFile(filepath.Join(dir, "attempt.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	markerPath := filepath.Join(dir, "attempt.json")
+	marker, err := os.OpenFile(markerPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return r, errors.New("artifact already attempted; inspect its reservation/report before an explicit retry")
 	}
@@ -516,6 +517,14 @@ func reviewAudit(ctx context.Context, client *modelClient, cache string, in audi
 		if errors.As(err, &limit) && client.lastUsage == nil {
 			r.ReviewSkipped = "request_limit"
 			return finish(nil)
+		}
+		if errors.Is(err, errReservationDenied) && client.lastUsage == nil && !client.cycle.firstGrant.IsZero() {
+			// SQLite refused this reservation before dispatch. Keep the local
+			// deferral separate so the next scheduled check can use new headroom.
+			if e := os.Rename(markerPath, filepath.Join(dir, "budget-deferred.json")); e != nil {
+				return r, e
+			}
+			return r, err
 		}
 		return finish(err)
 	}

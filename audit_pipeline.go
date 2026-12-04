@@ -505,7 +505,7 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	limit := fs.Int("limit", 1, "maximum downloads checked this invocation")
 	queueOnly := fs.Bool("queue-only", false, "discover releases without downloads or model calls")
 	retryPlan := fs.String("queue-funded-plan", "", "queue an unattempted budget-blocked multi-pass plan by artifact SHA-256")
-	budget := fs.Float64("budget", ceiling, "cumulative OpenAI budget within INGEST_BUDGET_USD")
+	budget := fs.Float64("budget", ceiling, "shared OpenAI budget within INGEST_BUDGET_USD")
 	python := fs.String("python", env("AUDIT_PYTHON", "python3"), "Python with pinned Modal SDK")
 	bridge := fs.String("bridge", env("AUDIT_MODAL_BRIDGE", "scripts/modal-recovery.py"), "trusted recovery controller")
 	gdre := fs.String("gdre-zip", os.Getenv("AUDIT_GDRE_ZIP"), "pinned GDRE ZIP; empty disables recovery")
@@ -549,7 +549,7 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	if _, err = db.ExecContext(ctx, `UPDATE audit_jobs SET state='failed',error='Worker interrupted; review coverage is incomplete.',next_check_at=? WHERE state='running'`, time.Now().Add(auditCheckLifetime).Unix()); err != nil {
 		return err
 	}
-	client, err := newModelClient(a, "gpt-6.2-sol", int64(math.Floor(*budget*1e6)), "")
+	client, err := newProductionModelClient(a, "gpt-6.2-sol", int64(math.Floor(*budget*1e6)), "")
 	if err != nil {
 		return err
 	}
@@ -571,7 +571,7 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 			args = append(args, "--recover-scenes", "--python", *python, "--bridge", *bridge, "--gdre-zip", *gdre, "--modal-env-file", *modalEnv)
 		}
 		var output bytes.Buffer
-		err := runAuditMulti(ctx, args, &output)
+		err := runAuditMultiScoped(ctx, args, &output, newProductionModelClient)
 		var progress auditMultiReport
 		if err != nil {
 			return progress, err

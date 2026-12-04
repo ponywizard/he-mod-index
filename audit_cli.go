@@ -422,13 +422,17 @@ func runAudit(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(map[string]any{
+		stats := map[string]any{
 			"schema_version":              schemaVersion,
 			"settled_micros":              settled,
 			"outstanding_reserved_micros": outstanding,
 			"spent_or_reserved_micros":    settled + outstanding,
 			"multi_pass_settled_micros":   multiSettled,
-		})
+		}
+		if err = addBudgetCycleStatus(ctx, db, stats); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(stats)
 	case "fetch":
 		if *raw == "" || *output == "" {
 			return errors.New("fetch requires --url and --out")

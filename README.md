@@ -209,7 +209,7 @@ candidates, run:
 DATA_DIR=/path/to/live ./he-mod-index ingest summarize --owner 123 --env-file .env --budget 5
 ```
 
-This uses the same cumulative budget and `--extract-model`; completed overviews
+This uses the same shared budget and `--extract-model`; completed overviews
 are skipped on retry. If a model call fails, the existing description is retained
 and the next run retries. Manual queue publication is summarized on the next poll
 (or via this command) when the target remains importer-owned and unmodified.
@@ -237,7 +237,8 @@ gallery records. Known video links are skipped. New announcements retain their i
 this command can also retry failed downloads. No external requests run as part of
 the schema migration or a gallery read.
 
-The budget is cumulative across restarts and model evaluations. Requests reserve
+By default the budget is cumulative across restarts and model evaluations.
+Production can enable the rolling 31-day budget described below. Requests reserve
 an upper estimate before sending; failed requests retain that reservation, and
 successful usage replaces it with the calculated cost. Price constants in
 `ingestion_model.go` are standard USD/token rates verified on 2026-11-17; review
@@ -338,8 +339,7 @@ while collection/processing continues on available threads. A live API response
 marked archived closes its watch after its final posts are saved.
 A data-directory lock prevents overlapping CLI and background ingestion.
 `ingest poll --owner 123` runs one cycle manually. The current-thread link still
-updates if later model work hits its budget. Raise the cumulative budget
-explicitly when needed; it never resets each polling cycle.
+updates if later model work hits its budget. Each poll uses the same durable ledger.
 
 For repeatable classifier evaluations, collect sources first, then run:
 
@@ -372,7 +372,8 @@ review badges and automatic editorial application remain future work.
 | `INGEST_OWNER_ID` | empty | Existing admin account ID that owns automatic imports |
 | `INGEST_MODEL` | `gpt-6-luna` | Classification model |
 | `INGEST_EXTRACT_MODEL` | `gpt-5.4-mini` | Extraction and history-based descriptions |
-| `INGEST_BUDGET_USD` | `5` | Cumulative API cap for this database, including hydration |
+| `INGEST_BUDGET_USD` | `5` for ingestion, `20` for automatic audits | Shared OpenAI spending limit in USD |
+| `INGEST_BUDGET_ROLLING_FROM` | empty | First grant date in UTC (`YYYY-MM-DD`). Enables a rolling 31-day allowance. Set once and keep it across renewals. |
 
 Set environment variables in your service supervisor. The server does not load
 `.env` files automatically. Ingestion CLI commands accept `--env-file .env`,
@@ -861,7 +862,7 @@ settled costs from multi-pass source and final calls.
 For the operator's included-credit-only policy, API Auto Recharge is off and
 there is no purchased balance or pay-as-you-go fallback. The application cap is
 additional protection, not a view of the organization's credit balance or other
-applications' spending. The December credit renewal does not reset this cap.
+applications' spending.
 
 `scripts/run-audit-pilot.py` runs a prepared checksummed bundle as the existing
 service user, reading the current production listing context and sharing its
@@ -913,10 +914,21 @@ DATA_DIR=/path/to/existing/data ./he-mod-index audit process --limit 1 --budget 
   --modal-env /path/to/private-modal.env
 ```
 
-Production ingestion and the automatic audit worker share one lifetime ledger.
-Both services read `INGEST_BUDGET_USD`. Production accepts a cumulative cap up to
-**$80**, and the automatic worker defaults to $20 when the variable is absent.
-A ceiling change preserves every settled charge and outstanding reservation.
+Production ingestion and the automatic audit worker share one ledger.
+Set `INGEST_BUDGET_USD=80` and `INGEST_BUDGET_ROLLING_FROM=2026-12-04` for
+an $80 allowance starting with the December 4 grant. The first window includes
+spending since midnight UTC on that date. Once 31 days have elapsed, each
+dispatched request frees its share of the allowance as it ages out. A refill
+requires no deployment, service restart or scheduled reset. The amount is
+operator-configurable. Refresh the service environment when changing it.
+
+Current usage includes settled charges, the full reservation for uncertain
+requests dispatched in the window, and all open multi-pass plan balances.
+The ledger retains earlier costs and attempts. `audit status` and `ingest status`
+include the rolling limit, committed amount and remaining allowance in millionths
+of a dollar alongside the existing lifetime figures. Use the services' budget
+environment when running these commands. Pilot commands retain their lifetime
+checks. With an empty rolling start date all workflows use lifetime accounting.
 The automatic worker can reserve up to $6 per download. After a budget increase,
 an operator can prepare an exact artifact with `audit multipass --prepare-only`
 and run `audit process --queue-funded-plan SHA256`. This queues a current,

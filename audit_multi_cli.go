@@ -99,6 +99,10 @@ func recoverAuditMulti(ctx context.Context, bundle auditResourceInspection, data
 }
 
 func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
+	return runAuditMultiScoped(ctx, args, out, newModelClient)
+}
+
+func runAuditMultiScoped(ctx context.Context, args []string, out io.Writer, makeClient func(*app, string, int64, string) (*modelClient, error)) error {
 	ceiling, err := productionAuditCeiling()
 	if err != nil {
 		return err
@@ -274,7 +278,7 @@ func runAuditMulti(ctx context.Context, args []string, out io.Writer) error {
 	if *prepare {
 		return json.NewEncoder(out).Encode(map[string]any{"prepared": true, "sha256": hash, "source_passes": len(plan.Passes), "cross_file_passes": 1, "reservation_usd": float64(plan.ReservationMicros) / 1e6, "model_calls": 0, "recovered_scenes": len(plan.Inspection.Recovery), "context_current": auditContextHash(current) == auditContextHash(plan.Context)})
 	}
-	client, err := newModelClient(a, "gpt-6.2-sol", int64(math.Floor(*budget*1e6)), *envFile)
+	client, err := makeClient(a, "gpt-6.2-sol", int64(math.Floor(*budget*1e6)), *envFile)
 	if err != nil {
 		return err
 	}
