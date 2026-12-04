@@ -20,14 +20,23 @@ func TestPruneRecommendationsAndRepeatedDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	repeat := seedCandidate(t, a, 40000002, e)
+	// Even if extraction mistakes this bug report for the earlier release,
+	// pruning recognizes the repeated download.
+	repeat.Source.Text = ">" + e.Downloads[0].URL + "\nTried it and it crashes. Any fix?"
 	quoted := seedCandidate(t, a, 40000003, e)
 	quoted.Source.Text = ">>40000001\nTry that mod, it might help."
-	raw, _ := json.Marshal(quoted.Source)
-	if _, err = a.db.Exec("UPDATE ingest_posts SET payload=? WHERE id=?", string(raw), quoted.PostID); err != nil {
-		t.Fatal(err)
-	}
 	e.Version = "2.0" // A new version may be released at a stable URL.
 	newer := seedCandidate(t, a, 40000004, e)
+	newer.Source.Text = ">Released " + e.Name + " " + e.Version + "\n>" + e.Downloads[0].URL
+	for _, c := range []importCandidate{repeat, quoted, newer} {
+		raw, err := json.Marshal(c.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = a.db.Exec("UPDATE ingest_posts SET payload=? WHERE id=?", string(raw), c.PostID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rejected := seedCandidate(t, a, 40000005, e)
 	a.db.Exec("UPDATE ingest_candidates SET state='rejected',reason='Operator decision' WHERE id=?", rejected.ID)
 	before, _ := a.readMod(id, 0)
@@ -35,6 +44,9 @@ func TestPruneRecommendationsAndRepeatedDownloads(t *testing.T) {
 		out, err := a.prunePendingImports(context.Background(), dry)
 		if err != nil || len(out) != 2 || out[0].ID != repeat.ID || out[1].ID != quoted.ID {
 			t.Fatal(out, err)
+		}
+		if out[0].Reason != "Download links already appeared in an earlier announcement; no new version is stated." || out[1].Reason != "No download link in this post; links only refer to earlier announcements." {
+			t.Fatal("unexpected dismissal reasons", out)
 		}
 		var state string
 		a.db.QueryRow("SELECT state FROM ingest_candidates WHERE id=?", repeat.ID).Scan(&state)

@@ -5,32 +5,14 @@ import (
 	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// Quoted links are context, not a new distribution from the current post.
-func authoredPostLinks(p threadPost) map[string]bool {
-	lines := []string{}
-	for _, line := range strings.Split(p.Text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, ">") && !strings.HasPrefix(trimmed, ">>") {
-			continue
-		}
-		lines = append(lines, line)
-	}
-	authored := normalizePost(threadPost{Text: strings.Join(lines, "\n")})
-	links := map[string]bool{}
-	for _, link := range authored.Links {
-		links[link] = true
-	}
-	return links
-}
-
-func directDownloads(e extractedMod, p threadPost) []download {
-	links := authoredPostLinks(p)
+func directDownloads(e extractedMod, targetLinks []string) []download {
 	downloads := []download{}
 	for _, d := range e.Downloads {
-		if links[d.URL] && distributionLink(d.URL) {
+		if slices.Contains(targetLinks, d.URL) && distributionLink(d.URL) {
 			downloads = append(downloads, d)
 		}
 	}
@@ -101,7 +83,7 @@ func (a *app) prunePendingImports(ctx context.Context, dryRun bool) ([]importDis
 			return nil, err
 		}
 		c.Entry = current
-		direct := directDownloads(c.Entry, c.Source)
+		direct := directDownloads(c.Entry, postTextLinks(c.Source.Text))
 		reason := ""
 		if len(direct) == 0 {
 			reason = "No download link in this post; links only refer to earlier announcements."
@@ -114,7 +96,7 @@ func (a *app) prunePendingImports(ctx context.Context, dryRun bool) ([]importDis
 					continue
 				}
 				known := map[string]bool{}
-				for _, d := range directDownloads(old.Entry, old.Source) {
+				for _, d := range directDownloads(old.Entry, postTextLinks(old.Source.Text)) {
 					known[d.URL] = true
 				}
 				repeated := true

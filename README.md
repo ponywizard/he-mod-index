@@ -177,9 +177,12 @@ The defaults are GPT-6 Luna for classification and GPT-5.4 mini for extraction,
 using the Responses API with structured outputs,
 no tools, and `store: false`. Both stages accept only supplied post IDs and URLs;
 Go validates the extracted fields again. The extractor can return multiple mods
-per post, consult quoted replies, and select an explicitly referenced screenshot. Quoted download links, work-in-progress
-posts, and uncertain discovery results are held for manual resolution. Unrelated
-context-only releases and known base-game/index releases are excluded in code. Images use the
+per post, consult quoted replies, and select an explicitly referenced screenshot.
+A release can offer its download on a greentext (`>`) line. The classifier and
+extractor use the surrounding post to distinguish announcements from bug reports
+and recommendations. Each download must appear in the announcing post itself.
+Uncertain candidates are held for review. Unrelated context-only releases and
+known base-game/index releases are excluded in code. Images use the
 existing local original/thumbnail pipeline; no synthetic screenshots are made.
 When a version is unstated it reads `Unversioned`. Posted repository/release-page
 links are retained when no direct download is supplied.

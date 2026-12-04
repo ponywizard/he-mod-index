@@ -406,22 +406,27 @@ func TestStagingMergeIsAdditiveAndIdempotent(t *testing.T) {
 	}
 }
 
-func TestExtractorDiscardsQuotesAndUnrelatedContext(t *testing.T) {
+func TestExtractorKeepsGreentextReleaseAndDiscardsUnrelatedContext(t *testing.T) {
 	a := testApp(t)
-	p := normalizePost(threadPost{ID: 40000001, Text: ">https://example.org/mod.pck\nTried it and it crashes. Any fix?", Image: "https://example.org/reaction.gif"})
-	contextPost := normalizePost(threadPost{ID: 40000000, Text: "New other mod https://example.org/other.pck", Image: "https://example.org/old.png"})
-	quoted := exampleExtraction()
-	quoted.Downloads = []download{{Filename: "bad/filename", URL: p.Links[0]}}
-	quoted.RepositoryURL = ""
-	quoted.GameVersion = "Home: Equestria"
-	quoted.ImageURL = contextPost.Image
+	const zip = "https://u.pone.rs/gfvxvaea.zip"
+	p := normalizePost(threadPost{
+		ID: 43757565,
+		Text: "&gt;&gt;43756713<br>Here's my VR passthrough mod and setup<br>" +
+			"&gt;Mod One: mr_stage.pck<br>&gt;Mod two: xr_arms.pck<br>" +
+			`<span class="quote">&gt;Download: ` + zip + "</span>",
+	})
+	contextPost := normalizePost(threadPost{ID: 43756713, Text: "New other mod https://example.org/other.pck", Image: "https://example.org/old.png"})
+	release := extractedMod{
+		Name: "VR passthrough mod", Version: "Unversioned", ShortDescription: "Adds VR passthrough.", Confidence: "clear",
+		Downloads: []download{{Filename: "gfvxvaea.zip", URL: zip}}, ImageURL: contextPost.Image,
+	}
 	unrelated := exampleExtraction()
 	unrelated.Name = "Other"
 	unrelated.Downloads = []download{{Filename: "other.pck", URL: contextPost.Links[0]}}
 	unrelated.RepositoryURL = ""
 	base := exampleExtraction()
 	base.Name = "Home: Equestria"
-	contents, _ := json.Marshal(map[string]any{"entries": []extractedMod{quoted, unrelated, base}})
+	contents, _ := json.Marshal(map[string]any{"entries": []extractedMod{release, unrelated, base}})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		output := []any{map[string]any{"content": []any{map[string]string{"type": "output_text", "text": string(contents)}}}}
 		json.NewEncoder(w).Encode(map[string]any{"status": "completed", "usage": map[string]int{"input_tokens": 100, "output_tokens": 200}, "output": output})
@@ -432,8 +437,12 @@ func TestExtractorDiscardsQuotesAndUnrelatedContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 0 {
-		t.Fatal("kept quoted recommendation or context-only release", entries)
+	if len(entries) != 1 {
+		t.Fatal("expected one release", entries)
+	}
+	got := entries[0]
+	if got.Name != release.Name || len(got.Downloads) != 1 || got.Downloads[0].URL != zip || got.ImageURL != "" {
+		t.Fatal("expected only the target release and its greentext download", entries)
 	}
 }
 

@@ -38,6 +38,21 @@ func postText(s string) string {
 	s = postBreaks.ReplaceAllString(s, "\n")
 	return strings.TrimSpace(html.UnescapeString(postTags.ReplaceAllString(s, "")))
 }
+
+// Extract links from the decoded post text, including greentext lines.
+func postTextLinks(text string) []string {
+	var links []string
+	seen := map[string]bool{}
+	for _, raw := range postURLs.FindAllString(text, -1) {
+		raw = strings.TrimRight(raw, ".,;!?)")
+		if validURL(raw) && !seen[raw] {
+			links = append(links, raw)
+			seen[raw] = true
+		}
+	}
+	return links
+}
+
 func normalizePost(p threadPost) threadPost {
 	p.Text = postText(p.Text)
 	if len(p.Text) > 30000 {
@@ -50,14 +65,7 @@ func normalizePost(p threadPost) threadPost {
 	if len(p.Author) > 100 {
 		p.Author = "Anonymous"
 	}
-	seen := map[string]bool{}
-	for _, raw := range postURLs.FindAllString(p.Text, -1) {
-		raw = strings.TrimRight(raw, ".,;!?)")
-		if validURL(raw) && !seen[raw] {
-			p.Links = append(p.Links, raw)
-			seen[raw] = true
-		}
-	}
+	p.Links = postTextLinks(p.Text)
 	for _, m := range postReplies.FindAllStringSubmatch(p.Text, -1) {
 		id, _ := strconv.ParseInt(m[1], 10, 64)
 		p.Replies = append(p.Replies, id)
