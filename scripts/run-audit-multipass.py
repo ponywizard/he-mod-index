@@ -115,7 +115,7 @@ def main():
     config_bytes = read_regular(config_path, 1 << 20)
     config = values(config_bytes)
     production_cap = decimal.Decimal(config.get("INGEST_BUDGET_USD", "0"))
-    if not production_cap.is_finite() or not 20 <= production_cap <= decimal.Decimal("58.50"):
+    if not production_cap.is_finite() or not 20 <= production_cap <= decimal.Decimal("80"):
         raise RuntimeError("Expected the configured production cap")
     work = Path("/srv/he-mod-index/audit-pilot") / pilot["work"]
     work.mkdir(mode=0o750, parents=True, exist_ok=True)

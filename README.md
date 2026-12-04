@@ -915,7 +915,7 @@ DATA_DIR=/path/to/existing/data ./he-mod-index audit process --limit 1 --budget 
 
 Production ingestion and the automatic audit worker share one lifetime ledger.
 Both services read `INGEST_BUDGET_USD`. Production accepts a cumulative cap up to
-**$58.50**, and the automatic worker defaults to $20 when the variable is absent.
+**$80**, and the automatic worker defaults to $20 when the variable is absent.
 A ceiling change preserves every settled charge and outstanding reservation.
 The automatic worker can reserve up to $6 per download. After a budget increase,
 an operator can prepare an exact artifact with `audit multipass --prepare-only`
