@@ -97,6 +97,10 @@ async function screenshot(name) {
     if (['/', '/login', '/admin'].includes(url.pathname)) {body = files.get('index.html'); type = 'text/html';}
     else if (files.has(url.pathname.slice(1))) {body = files.get(url.pathname.slice(1)); type = url.pathname.endsWith('.png') ? 'image/png' : url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';}
     else if (url.pathname === '/api/session') body = Buffer.from(JSON.stringify({user: fixtureUser, csrf: 'test'}));
+    else if (url.pathname === '/api/login' && request.request.method === 'POST') {
+      fixtureUser = {id: 1, username: 'owner', role: 'user'};
+      body = Buffer.from(JSON.stringify(fixtureUser));
+    }
     else if (url.pathname === '/api/tokens') body = Buffer.from('[]');
     else if (url.pathname === '/api/mods/5/claim' && request.request.method === 'POST') {
       Object.assign(catalog.find(m => m.id === 5), {user_id: fixtureUser.id, can_claim: false});
@@ -317,12 +321,21 @@ async function screenshot(name) {
   fixtureUser = null;
   await call('Page.navigate', {url: 'http://he-mod-index.test/'}, session);
   await until("document.querySelectorAll('[data-index-mod]').length === 4");
-  assert.equal(await evaluate("document.querySelectorAll('nav a[href=\"/login\"], nav a[href=\"/register\"], nav a[href=\"/submit\"]').length"), 0);
+  assert.equal(await evaluate("document.querySelector('#nav a[href=\"/login\"]').innerText"), 'Sign in');
+  assert.equal(await evaluate("document.querySelectorAll('#nav a[href=\"/register\"], #nav a[href=\"/submit\"]').length"), 0);
   assert(await evaluate("[...document.querySelectorAll('[data-vote]')].every(b => b.disabled)"));
   assert.equal(await evaluate("document.querySelector('link[rel=alternate]').getAttribute('href')"), '/feed.xml');
-  await call('Page.navigate', {url: 'http://he-mod-index.test/login'}, session);
+  await evaluate("document.querySelector('#filter').value = 'Breeze'; document.querySelector('#filter').dispatchEvent(new Event('input'))");
+  assert.equal(await evaluate("new URL(document.querySelector('#sign-in').href).searchParams.get('next')"), '/?q=Breeze');
+  await evaluate("document.querySelector('a.mod-name[href=\"/mod/1\"]').click()");
+  await until("Boolean(document.querySelector('.detail-header'))");
+  await evaluate("document.querySelector('#sign-in').click()");
   await until("Boolean(document.querySelector('#auth-form'))");
+  assert.equal(await evaluate("new URLSearchParams(location.search).get('next')"), '/mod/1');
   assert.equal(await evaluate("document.querySelector('a[href=\"/register\"]')"), null);
+  await evaluate("document.querySelector('#field-username').value = 'owner'; document.querySelector('#field-password').value = 'fixture-password'; document.querySelector('#auth-form').requestSubmit()");
+  await until("location.pathname === '/mod/1' && Boolean(document.querySelector('#nav a[href=\"/account\"]'))");
+  assert.equal(await evaluate("document.querySelector('#sign-in')"), null);
   fixtureUser = {id: 1, username: 'operator', role: 'admin'};
   catalog = [...mods, {...mods[2], id: 5, name: 'Home: Equestria Mare Care', version: '1.0'}, {...mods[2], id: 6, name: 'Mare Fair'}];
   await call('Page.navigate', {url: 'http://he-mod-index.test/admin'}, session);

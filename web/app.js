@@ -34,12 +34,20 @@ async function api(path, options = {}) {
 }
 function nav() {
   const u = session.user;
-  document.querySelector('#nav').innerHTML = `<a href="/" data-nav>Index</a>${u ? `<a href="/submit" data-nav>Add mod</a><a href="/account" data-nav>Account</a>${u.role === 'admin' ? '<a href="/admin" data-nav>Admin</a>' : ''}<span class="identity">${esc(u.anonymous ? 'Anonymous' : u.username)}</span><button class="link-button" id="logout">Sign out</button>` : ''}`;
+  const header = document.querySelector('#nav');
+  header.innerHTML = '<a href="/" data-nav>Index</a>';
+  if (u) {
+    header.insertAdjacentHTML('beforeend', `<a href="/submit" data-nav>Add mod</a><a href="/account" data-nav>Account</a>${u.role === 'admin' ? '<a href="/admin" data-nav>Admin</a>' : ''}<span class="identity">${esc(u.anonymous ? 'Anonymous' : u.username)}</span><button class="link-button" id="logout">Sign out</button>`);
+  } else if (location.pathname !== '/login') {
+    const path = location.pathname === '/register' ? nextPath() : location.pathname + location.search;
+    header.insertAdjacentHTML('beforeend', `<a id="sign-in" href="${esc(signInURL(path))}" data-nav>Sign in</a>`);
+  }
 }
-async function refreshSession() {session = await api('/api/session'); nav();}
+async function refreshSession() {session = await api('/api/session');}
 function navigate(path, replace = false) {history[replace ? 'replaceState' : 'pushState']({}, '', path); render();}
-function nextPath() {const path = new URLSearchParams(location.search).get('next'); return path && /^\/(?:mod\/\d+|submit|account|admin)(?:\?[^#]*)?$/.test(path) ? path : '/';}
-function needUser() {if (session.user) return true; navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, true); return false;}
+function signInURL(path) {return path === '/' ? '/login' : `/login?next=${encodeURIComponent(path)}`;}
+function nextPath() {const path = new URLSearchParams(location.search).get('next'); return path && /^\/(?:mod\/\d+|submit|account|admin)?(?:\?[^#]*)?$/.test(path) ? path : '/';}
+function needUser() {if (session.user) return true; navigate(signInURL(location.pathname + location.search), true); return false;}
 function badge(m) {
   if (m.approval === 'none') return '';
   const label = m.approval === 'current' ? `Approved by ${m.approved_by} for this release` : `Approved by ${m.approved_by} for an earlier release`;
@@ -187,7 +195,10 @@ function indexTable() {
       + pageLink(indexPageNumber + 1, 'Next', 'next', indexPageNumber === pageCount) + pageLink(pageCount, 'Last', 'last', indexPageNumber === pageCount);
   }
   const cols = [['name', 'Description'], ['rating', 'Rating'], ['created_at', 'Added'], ['updated_at', 'Updated']];
-  history.replaceState({}, '', indexURL(indexPageNumber));
+  const url = indexURL(indexPageNumber);
+  history.replaceState({}, '', url);
+  const signIn = document.querySelector('#sign-in');
+  if (signIn) signIn.href = signInURL(url);
   document.querySelector('#mod-count').textContent = `${filtered.length} / ${mods.length} mods`;
   document.querySelector('#mod-table').innerHTML = `<table class="index">
     <colgroup><col class="index-image"><col><col class="index-rating"><col class="index-date"><col class="index-date"></colgroup>
@@ -583,6 +594,7 @@ async function adminPage(current) {
   wireImportFilters(listingChoices);
 }
 async function render() {
+  nav();
   if (disposeGallery) {disposeGallery(); disposeGallery = null;}
   if (postObserver) {postObserver.disconnect(); postObserver = null;}
   cancelAnimationFrame(postLayoutFrame);
