@@ -19,17 +19,26 @@ updated mods. The catalog is also available as [JSON](https://mods.pones.top/api
 with a [read-only API guide](https://mods.pones.top/AGENTS.md) for tools that
 need individual releases, screenshots, or review reports.
 
-## Reading release checks
+## What the review symbols mean
 
-A check beside the mod’s name means a human reviewer checked that release. It
-fades when the version or set of download URLs changes.
+The emoji beside the author opens the **Agent Security Review**. ClamAV scans
+the download in an isolated Modal VM, and GPT-6.2 Sol reviews the available
+source without running the mod.
 
-The **Agent Security Review** icon opens the automated report. ClamAV scans the
-download in an isolated Modal VM, and static analysis examines the available
-source without running the mod. The report identifies the exact file by SHA-256
-and shows findings and gaps in coverage. A green icon requires a fresh, complete
-review with no findings for every current download. Download checks expire after
-24 hours.
+| Icon | Automated review status |
+| --- | --- |
+| ✅ | Every current download has a fresh, complete review. ClamAV detected no threat and the source review found no concerns. |
+| ⚠️ | The source review found a concern. Open the report for the finding and its evidence. |
+| 🚩 | ClamAV detected a threat, the package contains encrypted content, or the source review found a serious security issue. |
+| ⏳ | The release is queued for automated review. |
+| ❓ | The release is unreviewed, the review is running or incomplete, or an earlier result is stale. Open the report for the reason. |
+
+Each report identifies the exact file by SHA-256 and lists any gaps in coverage.
+Download checks expire after 24 hours.
+
+A plain **✓** immediately after the mod’s **name** means a human reviewer
+approved that release. A faded **✓** means the approval applies to an earlier
+release because the version or set of download URLs changed.
 
 ## Maintaining a listing
 
