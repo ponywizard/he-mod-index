@@ -1,7 +1,14 @@
 /data/
 /he-mod-index
 /dist/
-/.env
+# Local credentials and agent settings
+.env
+.env.*
+*.env
+!.env.example
+/.aws/
+/.codex/
+/.agents/
 *.db
 *.db-shm
 *.db-wal
