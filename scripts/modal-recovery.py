@@ -46,10 +46,23 @@ def reserve_monthly(path, month, cents, kind, digest, cap):
     rows = ledger.setdefault(month, [])
     if any(not isinstance(r['reserved_cents'], int) or r['reserved_cents'] < 0 for r in rows):
         raise ValueError('Invalid Modal usage ledger')
+    # Four short, hard-limited scan VMs share a prepaid cent. Old readers still
+    # see the full commitment. Failed dispatches permanently consume their slot.
+    short = kind == 'clamav_scan_40s'
+    if short:
+        if cents != 1:
+            raise ValueError('Invalid short scan reservation')
+        for row in reversed(rows):
+            if row['kind'] == kind and row['reserved_cents'] == 1 and 0 < len(row['artifacts']) < 4:
+                row['artifacts'].append(digest)
+                save(path, ledger)
+                return
     if sum(r['reserved_cents'] for r in rows) + cents > cap * 100:
         raise RuntimeError('Modal monthly cap reached')
     rows.append({'reserved_cents': cents, 'kind': kind, 'artifact': digest,
                  'at': datetime.now(timezone.utc).isoformat()})
+    if short:
+        rows[-1]['artifacts'] = [digest]
     save(path, ledger)
 
 
@@ -72,6 +85,7 @@ def require(condition):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--request', type=Path)
+    ap.add_argument('--clamav', type=Path, help='scan one exact package in the isolated Modal antivirus worker')
     ap.add_argument('--out', type=Path)
     ap.add_argument('--cache', type=Path, required=True)
     ap.add_argument('--gdre-zip', type=Path)
@@ -84,6 +98,12 @@ def main():
         ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {}
         month = datetime.now(timezone.utc).strftime('%Y-%m')
         print(json.dumps({'month': month, 'reserved_usd': sum(r['reserved_cents'] for r in ledger.get(month, [])) / 100, 'cap_usd': args.monthly_cap, 'entries': ledger.get(month, [])}))
+        return
+    if args.clamav:
+        if not args.out:
+            ap.error('--clamav requires --out')
+        from modal_clamav import scan_package
+        scan_package(args, save, credentials, reserve_monthly)
         return
     if not args.request or not args.out or not args.gdre_zip:
         ap.error('--request, --out and --gdre-zip are required for recovery')

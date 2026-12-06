@@ -23,7 +23,7 @@ def run(*args, **options):
 
 
 def ensure_audit_packages():
-    packages = ("bubblewrap", "apparmor-profiles", "python3-venv", "clamav", "clamav-freshclam")
+    packages = ("bubblewrap", "apparmor-profiles", "python3-venv")
     # dpkg-query returns 1 for an unknown package and may still list the others.
     query = subprocess.run(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Eflag}\t${db:Status-Status}\n", *packages],
                            text=True, capture_output=True)
@@ -131,7 +131,7 @@ def check_bundle(bundle):
             raise RuntimeError("Invalid bundle file")
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise RuntimeError("Bundle checksum mismatch: " + name)
-    required = {"he-mod-index", "gdre.zip", "modal.env", "modal-seed.json", "modal-recovery.py", "modal-recovery-worker.py", "he-mod-index-audit.service", "he-mod-index-audit.timer"}
+    required = {"he-mod-index", "gdre.zip", "modal.env", "modal-seed.json", "modal-recovery.py", "modal-recovery-worker.py", "modal_clamav.py", "modal-clamav-worker.py", "he-mod-index-audit.service", "he-mod-index-audit.timer"}
     if not required.issubset(manifest["files"]):
         raise RuntimeError("Incomplete audit deployment bundle")
     if hashlib.sha256((bundle / "gdre.zip").read_bytes()).hexdigest() != "3dc4f1244dda62e41e0c952ac00a69e60e07f3b0d5a211164806bf9d41a54758":
@@ -181,15 +181,12 @@ def main():
     if not (tools / "venv/bin/python").exists():
         run("python3", "-m", "venv", str(tools / "venv"))
     run(str(tools / "venv/bin/python"), "-m", "pip", "install", "--disable-pip-version-check", "modal==1.6.4", timeout=600)
-    for name in ("modal-recovery.py", "modal-recovery-worker.py", "gdre.zip"):
+    for name in ("modal-recovery.py", "modal-recovery-worker.py", "modal_clamav.py", "modal-clamav-worker.py", "gdre.zip"):
         atomic_copy(bundle / name, tools / name)
     preflight_binary = tools / "preflight-index"
     atomic_copy(bundle / "he-mod-index", preflight_binary, 0o755)
     preflight = Path(tempfile.mkdtemp(prefix="he-audit-preflight-", dir=app))
     try:
-        sample = preflight / "clean.gd"
-        sample.write_bytes(b"extends Node\n")
-        sample.chmod(0o644)
         os.chown(preflight, account.pw_uid, account.pw_gid)
         isolated = ["systemd-run", "--quiet", "--wait", "--collect", "--pipe",
             "--property=User=he-mod-index", "--property=Group=he-mod-index",
@@ -197,15 +194,11 @@ def main():
             "--property=PrivateDevices=true", "--property=ProtectSystem=strict",
             "--property=ProtectHome=true", "--property=CapabilityBoundingSet=",
             "--property=RestrictSUIDSGID=true", "--property=ReadWritePaths=" + str(preflight)]
-        if values.get("AUDIT_CLAMAV_DB"):
-            isolated.append("--setenv=AUDIT_CLAMAV_DB=" + values["AUDIT_CLAMAV_DB"])
+        # Import the controller under the worker restrictions. The first real
+        # download uses the production ledger and verifies the remote scanner.
+        run(*isolated, str(tools / "venv/bin/python"), "-B", "-c",
+            "import sys; sys.path.insert(0, sys.argv[1]); import modal, modal_clamav", str(tools))
         isolated.extend([str(preflight_binary), "audit"])
-        try:
-            result = json.loads(run(*isolated, "clamav", "--file", str(sample), timeout=390).stdout)
-        except subprocess.CalledProcessError as exc:
-            raise RuntimeError("Isolated ClamAV preflight failed. Check FreshClam updates. " + exc.stderr) from exc
-        if result["clamav"]["status"] != "no_detection":
-            raise RuntimeError("Isolated ClamAV preflight failed")
         run(*isolated, "regression", "--prepare", str(preflight), timeout=180)
     finally:
         shutil.rmtree(preflight)

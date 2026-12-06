@@ -32,6 +32,53 @@ var (
 	clamMatch    = regexp.MustCompile(`^stdin: ([A-Za-z0-9][A-Za-z0-9._-]{0,159}) FOUND$`)
 )
 
+// The production controller returns raw scanner evidence. Reuse the local
+// verdict parser only after checking the exact bytes and expected output shape.
+func modalClamScan(ctx context.Context, data []byte, python, bridge, envFile, dataDir string) (auditClamScan, error) {
+	if len(data) > auditMaxPackage {
+		return auditClamScan{}, errors.New("ClamAV input exceeds download limit")
+	}
+	temp, err := os.MkdirTemp("", "he-clamav-")
+	if err != nil {
+		return auditClamScan{}, err
+	}
+	defer os.RemoveAll(temp)
+	input, output := filepath.Join(temp, "package"), filepath.Join(temp, "response.json")
+	if err := os.WriteFile(input, data, 0600); err != nil {
+		return auditClamScan{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, bridge, "--clamav", input, "--out", output,
+		"--cache", filepath.Join(dataDir, "audits", "modal-recovery"), "--env-file", envFile)
+	// The controller can authenticate to Modal. Ingestion keys and unrelated
+	// operator settings should never cross this subprocess boundary.
+	for _, key := range []string{"PATH", "HOME", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT"} {
+		if v, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+v)
+		}
+	}
+	cmd.Env = append(cmd.Env, "PYTHONDONTWRITEBYTECODE=1")
+	if err := cmd.Run(); err != nil {
+		return auditClamScan{}, fmt.Errorf("Modal ClamAV unavailable: %w", err)
+	}
+	var result struct {
+		SHA256      string  `json:"sha256"`
+		Size        *int    `json:"size"`
+		Code        *int    `json:"exit_code"`
+		Output      string  `json:"output"`
+		Diagnostics *string `json:"diagnostics"`
+	}
+	if err := auditReadJSON(output, &result); err != nil {
+		return auditClamScan{}, err
+	}
+	if result.SHA256 != auditHash(data) || result.Size == nil || *result.Size != len(data) ||
+		result.Code == nil || result.Diagnostics == nil {
+		return auditClamScan{}, errors.New("missing or mismatched Modal ClamAV evidence")
+	}
+	return parseClamScan(*result.Code, result.Output, *result.Diagnostics)
+}
+
 func sandboxClamScan(ctx context.Context, data []byte) (auditClamScan, error) {
 	if len(data) > auditMaxPackage {
 		return auditClamScan{}, errors.New("ClamAV input exceeds download limit")

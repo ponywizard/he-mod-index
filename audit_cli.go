@@ -320,6 +320,10 @@ func runAudit(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fs := flag.NewFlagSet("audit "+args[0], flag.ContinueOnError)
 	fs.SetOutput(out)
+	var remoteScan bool
+	if args[0] == "clamav" {
+		fs.BoolVar(&remoteScan, "modal", false, "use the production Modal scanner and shared infrastructure ledger")
+	}
 	file := fs.String("file", "", "local package to inspect")
 	raw := fs.String("url", "", "public download URL")
 	output := fs.String("out", "", "output file")
@@ -359,7 +363,13 @@ func runAudit(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		scan, err := sandboxClamScan(ctx, b)
+		var scan auditClamScan
+		if remoteScan {
+			scan, err = modalClamScan(ctx, b, env("AUDIT_PYTHON", "python3"), env("AUDIT_MODAL_BRIDGE", "scripts/modal-recovery.py"),
+				env("AUDIT_MODAL_ENV", ".env"), env("DATA_DIR", "data"))
+		} else {
+			scan, err = sandboxClamScan(ctx, b)
+		}
 		if err != nil {
 			return err
 		}

@@ -91,3 +91,8 @@
   attempt markers per artifact/tool version. Use one persistent infrastructure
   ledger with a $15 UTC-calendar-month ceiling, separate from the shared
   OpenAI cap; reserve before requests and never auto-refund uncertain attempts.
+- Production ClamAV runs on the exact download bytes in a network-blocked Modal
+  VM. FreshClam runs separately during daily trusted image preparation. Require
+  the matching artifact hash, bounded scan output and current definitions. Use
+  the same Modal infrastructure ledger as scene recovery and retain failed
+  attempts. An unavailable scanner leaves coverage incomplete.

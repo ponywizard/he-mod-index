@@ -887,24 +887,32 @@ are re-fetched after 24 hours so same-URL replacements cannot indefinitely retai
 an old verdict. The public green icon expires when that download check expires.
 All download URLs must have current complete coverage before a release is green.
 
-Each download check streams the exact hashed bytes to ClamAV in a separate
-networkless Bubblewrap sandbox. The scanner uses the host's FreshClam signatures
-read-only. Reports record the engine, daily database version and any matched
-signature. ClamAV checks the download using its supported formats. The Godot
-inspector separately tracks opaque, encrypted and omitted package members.
-A detection raises a red flag before cached or paid source review.
-Reported scan limits, scanner failures and missing scan evidence prevent green coverage
-and automatic editorial changes. Source review can still report independent
-findings. Older reports gain a scan on the next ordinary download check.
+The production worker fetches and hashes each download on the VPS, then submits
+those exact bytes to ClamAV in a network-blocked Modal VM. Package contents are
+never executed. No credentials or site database enter the VM. Once per UTC day,
+on the first scan, a separate trusted image build updates official signatures
+with FreshClam and verifies that the unprivileged scanner can read them. A
+signature database older than seven days is rejected. The report records the
+engine, daily database version and any matched signature. A detection raises a
+red flag before cached or paid source review. An unavailable scanner, stale
+definitions or a scan limit leaves coverage incomplete and holds editorial edits.
+The Godot inspector separately tracks opaque, encrypted and omitted members.
 
-On Ubuntu, install `clamav` and `clamav-freshclam`. Check the background updater
-with `systemctl status clamav-freshclam`. An active updater owns its log lock and
-handles updates on behalf of the scanner. The worker expects FreshClam's main,
-daily and bytecode databases. Set `AUDIT_CLAMAV_DB` if their directory differs
-from the Ubuntu default. The scanner rejects definitions older than seven days.
-To test a file with the worker's isolation and signatures, run
-`./he-mod-index audit clamav --file /path/to/package`. It prints the SHA-256 and
-scan result and requires no site database or API key.
+Scans and scene recovery use the same lock and persistent infrastructure ledger
+under `DATA_DIR/audits/modal-recovery`. The controller reserves before dispatch
+and retains unsuccessful attempts. A scan result can be reused for the same
+download hash, UTC day and exact worker/image. Each 24-hour release recheck
+still downloads and hashes the bytes. A daily image build reserves ten cents.
+Four small scans (up to 1 MiB, 40 seconds each) share one prepaid cent within the
+UTC month. A larger scan (up to 64 MiB, 150 seconds) reserves one cent. Both VM
+sizes use one core and 2 GiB. The existing $15 UTC-month limit covers both
+workers. Inspect the private attempt records before retrying uncertain work.
+
+Use `audit clamav --modal --file PACKAGE` with the service's `DATA_DIR`,
+`AUDIT_PYTHON`, `AUDIT_MODAL_BRIDGE`, and `AUDIT_MODAL_ENV` to exercise the
+production path without publishing a report or invoking a model. For an
+explicit offline diagnostic on a machine with ClamAV and FreshClam installed,
+`audit clamav --file PACKAGE` uses its local definitions in Bubblewrap.
 
 ```sh
 DATA_DIR=/path/to/existing/data ./he-mod-index audit process --queue-only

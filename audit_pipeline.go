@@ -564,7 +564,10 @@ func runAuditPipeline(ctx context.Context, args []string, out io.Writer) error {
 	if err = a.queueCompletedMultiReviews(ctx); err != nil {
 		return err
 	}
-	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload, Scan: sandboxClamScan, CachedReview: a.completedMultiReview}
+	deps := auditPipelineDeps{Fetch: fetchAuditPackage, Resolve: resolveAuditDownload, CachedReview: a.completedMultiReview}
+	deps.Scan = func(ctx context.Context, data []byte) (auditClamScan, error) {
+		return modalClamScan(ctx, data, *python, *bridge, *modalEnv, dir)
+	}
 	deps.MultiStep = func(ctx context.Context, file string, current auditContext) (auditMultiReport, error) {
 		args := []string{"--file", file, "--mod", fmt.Sprint(current.ModID), "--url", current.ArtifactURL, "--budget", fmt.Sprintf("%.6f", *budget), "--allowance", fmt.Sprint(automaticPlanUSD), "--steps", "1"}
 		if *gdre != "" {

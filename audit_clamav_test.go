@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -122,4 +124,46 @@ func TestClamCoverageRequiredForGreenAndEditorialChanges(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestModalClamScanValidatesControllerEvidence(t *testing.T) {
+	data := []byte("modal test package")
+	hash := auditHash(data)
+	dir := t.TempDir()
+	script := filepath.Join(dir, "controller")
+	// A local stand-in for the private controller. Never contact a provider.
+	if err := os.WriteFile(script, []byte(`#!/bin/sh
+test "$1" = "--clamav" && test "$3" = "--out" && test "$5" = "--cache" && test "$7" = "--env-file" || exit 11
+test -z "$OPENAI_API_KEY" && test "$(cat "$2")" = "modal test package" || exit 12
+cat "$8" > "$4"`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENAI_API_KEY", "must-not-be-inherited")
+	response := map[string]any{
+		"sha256": hash, "size": len(data), "exit_code": 0, "diagnostics": "",
+		"output": "ClamAV 1.5.5/28202/date\nstdin: OK\n",
+	}
+	file := filepath.Join(dir, "mock.json")
+	check := func(ok bool) {
+		t.Helper()
+		if err := auditWriteJSON(file, response); err != nil {
+			t.Fatal(err)
+		}
+		scan, err := modalClamScan(context.Background(), data, "/bin/sh", script, file, dir)
+		if ok != (err == nil && scan.noDetection()) {
+			t.Fatalf("scan=%+v err=%v", scan, err)
+		}
+	}
+	check(true)
+	for _, k := range []string{"exit_code", "size", "sha256", "diagnostics", "output"} {
+		saved := response[k]
+		delete(response, k)
+		check(false)
+		response[k] = saved
+	}
+	response["sha256"] = auditHash([]byte("other"))
+	check(false)
+	response["sha256"] = hash
+	response["size"] = 1
+	check(false)
 }
