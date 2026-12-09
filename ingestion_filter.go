@@ -11,10 +11,21 @@ import (
 
 func directDownloads(e extractedMod, targetLinks []string) []download {
 	downloads := []download{}
+	indexByURL := make(map[string]int)
 	for _, d := range e.Downloads {
-		if slices.Contains(targetLinks, d.URL) && distributionLink(d.URL) {
-			downloads = append(downloads, d)
+		if !slices.Contains(targetLinks, d.URL) || !distributionLink(d.URL) {
+			continue
 		}
+		if i, exists := indexByURL[d.URL]; exists {
+			// Several named files can share a landing page. Label that page
+			// from its URL when the extracted filenames disagree.
+			if downloads[i].Filename != d.Filename {
+				downloads[i].Filename = downloadFilename(d.URL)
+			}
+			continue
+		}
+		indexByURL[d.URL] = len(downloads)
+		downloads = append(downloads, d)
 	}
 	return downloads
 }

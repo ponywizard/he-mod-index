@@ -406,6 +406,20 @@ func TestStagingMergeIsAdditiveAndIdempotent(t *testing.T) {
 	}
 }
 
+func extractionModel(t *testing.T, a *app, entries ...extractedMod) *modelClient {
+	t.Helper()
+	contents, err := json.Marshal(map[string]any{"entries": entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		output := []any{map[string]any{"content": []any{map[string]string{"type": "output_text", "text": string(contents)}}}}
+		json.NewEncoder(w).Encode(map[string]any{"status": "completed", "usage": map[string]int{"input_tokens": 100, "output_tokens": 200}, "output": output})
+	}))
+	t.Cleanup(server.Close)
+	return &modelClient{app: a, key: "test", model: "gpt-5.4-mini", budget: 1000000, client: server.Client(), endpoint: server.URL}
+}
+
 func TestExtractorKeepsGreentextReleaseAndDiscardsUnrelatedContext(t *testing.T) {
 	a := testApp(t)
 	const zip = "https://u.pone.rs/gfvxvaea.zip"
@@ -426,13 +440,7 @@ func TestExtractorKeepsGreentextReleaseAndDiscardsUnrelatedContext(t *testing.T)
 	unrelated.RepositoryURL = ""
 	base := exampleExtraction()
 	base.Name = "Home: Equestria"
-	contents, _ := json.Marshal(map[string]any{"entries": []extractedMod{release, unrelated, base}})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		output := []any{map[string]any{"content": []any{map[string]string{"type": "output_text", "text": string(contents)}}}}
-		json.NewEncoder(w).Encode(map[string]any{"status": "completed", "usage": map[string]int{"input_tokens": 100, "output_tokens": 200}, "output": output})
-	}))
-	defer server.Close()
-	model := &modelClient{app: a, key: "test", model: "gpt-5.4-mini", budget: 1000000, client: server.Client(), endpoint: server.URL}
+	model := extractionModel(t, a, release, unrelated, base)
 	entries, err := model.extract(context.Background(), p, []threadPost{contextPost})
 	if err != nil {
 		t.Fatal(err)
@@ -443,6 +451,26 @@ func TestExtractorKeepsGreentextReleaseAndDiscardsUnrelatedContext(t *testing.T)
 	got := entries[0]
 	if got.Name != release.Name || len(got.Downloads) != 1 || got.Downloads[0].URL != zip || got.ImageURL != "" {
 		t.Fatal("expected only the target release and its greentext download", entries)
+	}
+}
+
+func TestExtractorKeepsOneReleasePageForMultipleFilenames(t *testing.T) {
+	a := testApp(t)
+	const page = "https://github.com/Mastrue/Echo/releases/tag/Echo_1.0.1"
+	const fruit = "https://github.com/Mastrue/Echo/releases/download/Echo/exotic_fruit.pck"
+	post := normalizePost(threadPost{ID: 43770971, Text: ">>43765667\nTried to add Echo.\n" + page + "\necho.pck\nand fruits for Echo: exotic_fruit.pck"})
+	older := normalizePost(threadPost{ID: 43765667, Text: "Fruits for Echo: " + fruit})
+	e := extractedMod{
+		Name: "Echo", Version: "1.0.1", ShortDescription: "Adds Echo.", Confidence: "clear",
+		Downloads: []download{{Filename: "exotic_fruit.pck", URL: page}, {Filename: "echo.pck", URL: page}, {Filename: "exotic_fruit.pck", URL: fruit}},
+	}
+	entries, err := extractionModel(t, a, e).extract(context.Background(), post, []threadPost{older})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := download{Filename: "Echo_1.0.1", URL: page}
+	if len(entries) != 1 || len(entries[0].Downloads) != 1 || entries[0].Downloads[0] != want {
+		t.Fatalf("expected just the release page, got %+v", entries)
 	}
 }
 
