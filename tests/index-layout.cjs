@@ -43,11 +43,11 @@ function call(method, params = {}, sessionId) {
 }
 const timestamp = 1794700800;
 const mods = [
-  {id: 1, name: 'Breeze TTS', author: 'ponywizard', author_source: 'github', short_description: 'Companion voices and speech', description: ('Installation instructions and voice configuration.\n').repeat(45) + '<img src=x onerror="window.unsafe=true"> unique-search-word', thumbnail_url: '/uploads/test.jpg', rating: 12},
-  {id: 2, name: 'A mod with a deliberately long name that wraps beyond the first line', author: 'Anonymous', short_description: ('A longer subject with useful details ').repeat(12), description: 'A short body.', thumbnail_url: '', rating: -2},
-  {id: 3, name: 'Simple mod', author: 'mod_author', short_description: 'A short subject', description: 'A short description that fits.', thumbnail_url: '/uploads/test.jpg', rating: 0},
-  {id: 4, name: 'No image', author: 'Anonymous', short_description: 'No long description', description: '', thumbnail_url: '', rating: 4},
-].map(m => ({user_id: 1, revision: 1, version: '1.2.0', game_version: '0.3.0-maredev', created_at: timestamp, updated_at: timestamp + m.id, approval: 'none', upvotes: 0, downvotes: 0, my_vote: 0, downloads: [{filename: 'mod.pck', url: 'https://example.org/mod.pck'}], image_url: m.thumbnail_url ? '/uploads/test.jpg' : '', ...m}));
+  {id: 1, name: 'Breeze TTS', author: 'ponywizard', author_source: 'github', short_description: 'Companion voices and speech', description: ('Installation instructions and voice configuration.\n').repeat(45) + '<img src=x onerror="window.unsafe=true"> unique-search-word', thumbnail_url: '/uploads/test.jpg', upvotes: 1012, downvotes: 1000},
+  {id: 2, name: 'A mod with a deliberately long name that wraps beyond the first line', author: 'Anonymous', short_description: ('A longer subject with useful details ').repeat(12), description: 'A short body.', thumbnail_url: '', upvotes: 0, downvotes: 2},
+  {id: 3, name: 'Simple mod', author: 'mod_author', short_description: 'A short subject', description: 'A short description that fits.', thumbnail_url: '/uploads/test.jpg', upvotes: 5, downvotes: 5},
+  {id: 4, name: 'No image', author: 'Anonymous', short_description: 'No long description', description: '', thumbnail_url: '', upvotes: 4, downvotes: 0},
+].map(m => ({user_id: 1, revision: 1, version: '1.2.0', game_version: '0.3.0-maredev', created_at: timestamp, updated_at: timestamp + m.id, approval: 'none', rating: m.upvotes - m.downvotes, my_vote: 0, downloads: [{filename: 'mod.pck', url: 'https://example.org/mod.pck'}], image_url: m.thumbnail_url ? '/uploads/test.jpg' : '', ...m}));
 for (const m of mods) m.security_review = {state: ['no_findings', 'findings', 'incomplete', 'red_flag'][m.id - 1], complete: m.id === 1, total: 1, reviewed: 1};
 mods[2].security_review.progress = 'queued';
 const auditFixture = {summary: {state: 'findings', complete: false}, reports: [{version:'1.2.0', url:'https://example.org/mod.pck', current_release:true, fresh:true, sha256:'a'.repeat(64), checked_at:timestamp, reviewed_at:timestamp, model:'gpt-6.2-sol', reasoning:'xhigh', state:'findings', complete:false, summary:'A suspicious call.', scope:'Static review only.', issues:[{path:'native.dll',detail:'Opaque content remains.'}], findings:[{severity:'high',title:'Example finding',detail:'<img src=x onerror="window.unsafe=true">',evidence:[{path:'main.gd',line:2,quote:'<script>window.unsafe=true</script>'}]}]}]};
@@ -332,9 +332,11 @@ async function screenshot(name) {
   await until("document.querySelectorAll('[data-index-mod]').length === 4");
   assert.equal(await evaluate("document.querySelector('#nav a[href=\"/login\"]').innerText"), 'Sign in');
   assert.equal(await evaluate("document.querySelectorAll('#nav a[href=\"/register\"], #nav a[href=\"/submit\"]').length"), 0);
+  const voteDisplay = `[...document.querySelectorAll('[data-mod="1"] > *')].map(el => el.innerText)`;
+  assert.deepEqual(await evaluate(voteDisplay), ['▲ 1012', '+12', '▼ 1000']);
   await evaluate("document.querySelector('[data-mod=\"1\"] [data-vote=\"1\"]').click()");
   await until("document.querySelector('[data-mod=\"1\"] [data-vote=\"1\"]')?.getAttribute('aria-pressed') === 'true'");
-  assert.equal(await evaluate("document.querySelector('[data-mod=\"1\"] .score').textContent"), '+13');
+  assert.deepEqual(await evaluate(voteDisplay), ['▲ 1013', '+13', '▼ 1000']);
   assert.equal(await evaluate("document.querySelector('link[rel=alternate]').getAttribute('href')"), '/feed.xml');
   await evaluate("document.querySelector('#filter').value = 'Breeze'; document.querySelector('#filter').dispatchEvent(new Event('input'))");
   assert.equal(await evaluate("new URL(document.querySelector('#sign-in').href).searchParams.get('next')"), '/?q=Breeze');
@@ -342,6 +344,10 @@ async function screenshot(name) {
   await until("Boolean(document.querySelector('.detail-header'))");
   await evaluate("document.querySelector('[data-vote=\"1\"][aria-pressed=\"true\"]').click()");
   await until("document.querySelector('.votes .score')?.textContent === '+12' && document.querySelector('[data-vote=\"1\"]')?.getAttribute('aria-pressed') === 'false'");
+  assert.deepEqual(await evaluate(voteDisplay), ['▲ 1012', '+12', '▼ 1000']);
+  await evaluate("document.querySelector('[data-vote=\"-1\"]').click()");
+  await until("document.querySelector('[data-vote=\"-1\"]')?.getAttribute('aria-pressed') === 'true'");
+  assert.deepEqual(await evaluate(voteDisplay), ['▲ 1012', '+11', '▼ 1001']);
   await evaluate("document.querySelector('#sign-in').click()");
   await until("Boolean(document.querySelector('#auth-form'))");
   assert.equal(await evaluate("new URLSearchParams(location.search).get('next')"), '/mod/1');

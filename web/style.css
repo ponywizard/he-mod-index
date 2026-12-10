@@ -3,8 +3,9 @@
 .checkline{display:flex;align-items:center;gap:7px;cursor:pointer}.checkline input[type=checkbox]{width:auto;margin:0;accent-color:#34345c}
 
 /* Reserve a compact row beside the thumbnail; expand post text on request. */
-table.index{table-layout:fixed;min-width:840px}
+table.index{min-width:840px}
 .index-image{width:120px}.index-rating{width:100px}.index-date{width:116px}
+.index .votes{width:max-content}
 .image-content{height:140px}
 .name-heading{display:flex;align-items:baseline;min-width:0;flex-shrink:0}
 .name-heading .mod-name{display:block;min-width:0;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:20px}

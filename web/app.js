@@ -150,7 +150,13 @@ function wireSecurityReview(m) {
   disclosure.addEventListener('toggle', load);
   if (location.hash === '#security-review') {disclosure.open = true; load(); disclosure.scrollIntoView({block:'start'});}
 }
-function votes(m) {return `<div class="votes" data-mod="${m.id}"><button data-vote="1" aria-label="Upvote ${esc(m.name)}" aria-pressed="${m.my_vote === 1}">▲</button><span class="score" title="${m.upvotes} up / ${m.downvotes} down">${signed(m.rating)}</span><button data-vote="-1" aria-label="Downvote ${esc(m.name)}" aria-pressed="${m.my_vote === -1}">▼</button></div>`;}
+function votes(m) {
+  return `<div class="votes" data-mod="${m.id}">
+    <button data-vote="1" aria-label="Upvote ${esc(m.name)}, ${m.upvotes} up" aria-pressed="${m.my_vote === 1}">▲ ${m.upvotes}</button>
+    <span class="score" title="Net score (upvotes minus downvotes)">${signed(m.rating)}</span>
+    <button data-vote="-1" aria-label="Downvote ${esc(m.name)}, ${m.downvotes} down" aria-pressed="${m.my_vote === -1}">▼ ${m.downvotes}</button>
+  </div>`;
+}
 function authorWithSource(m) {
   return m.author_source === 'github' ? `${m.author} (GitHub repository owner)` : m.author;
 }
