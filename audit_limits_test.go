@@ -112,7 +112,7 @@ func TestAuditPipelinePublishesInspectionLimitWithoutEditing(t *testing.T) {
 	if s.Processed != 1 || s.Reviewed != 0 || s.Progress != "inspection_limit" {
 		t.Fatal("misleading progress counts", s)
 	}
-	updated, err := a.readMod(m.ID, 0)
+	updated, err := a.readMod(m.ID)
 	if err != nil || updated.Name != m.Name || updated.Description != m.Description || updated.Revision != m.Revision {
 		t.Fatal("listing changed", updated, err)
 	}

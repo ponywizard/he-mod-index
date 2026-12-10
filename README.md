@@ -14,6 +14,10 @@ links, game compatibility when the author provides it, and any known patch
 dependencies. **Post history** links back to the original announcements. Gallery
 images are labeled with the release they came from.
 
+Anyone can vote using the arrows on the index or a listing. Each IPv4 address
+or IPv6 /64 shares one vote per mod. Select the opposite arrow to change the
+vote, or select the same arrow again to clear it.
+
 The [RSS feed](https://mods.pones.top/feed.xml) lists the 100 most recently
 updated mods. The catalog is also available as [JSON](https://mods.pones.top/api/mods),
 with a [read-only API guide](https://mods.pones.top/AGENTS.md) for tools that

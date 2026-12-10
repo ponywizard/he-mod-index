@@ -22,7 +22,7 @@ func TestMergePublishedListings(t *testing.T) {
 	if err := a.importCandidateImage(context.Background(), last, id, owner.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	keep, err := a.readMod(id, 0)
+	keep, err := a.readMod(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestMergePublishedListings(t *testing.T) {
 	exec("DROP TRIGGER abort_merge")
 	status(t, admin.request("POST", path, body, nil), 200)
 	status(t, admin.request("POST", path, body, nil), 404)
-	after, err := a.readMod(id, 0)
+	after, err := a.readMod(id)
 	if err != nil || fingerprint(after) != fingerprint(keep) || after.UserID != keep.UserID || after.Revision != keep.Revision || after.Approval != "current" || after.Rating != 2 || after.CreatedAt != first.Source.Time || after.UpdatedAt != last.Source.Time {
 		t.Fatal(after, err)
 	}
@@ -141,7 +141,7 @@ func TestMergeRequiresAdminAndCurrentPair(t *testing.T) {
 	w = admin.request("GET", path, nil, nil)
 	body["etag"] = readJSON[modMergePreview](t, w).ETag
 	status(t, admin.request("POST", path, body, nil), 200)
-	got, err := a.readMod(keep.ID, 0)
+	got, err := a.readMod(keep.ID)
 	if err != nil || got.UserID != keep.UserID || got.CreatedAt != keep.CreatedAt || got.UpdatedAt != keep.UpdatedAt {
 		t.Fatal(got, err)
 	}

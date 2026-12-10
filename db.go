@@ -37,7 +37,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 15
+const schemaVersion = 16
 
 func migrateDB(db *sql.DB) (err error) {
 	// Table rebuilds require foreign_keys to be disabled before the transaction.
@@ -202,6 +202,12 @@ func migrateDB(db *sql.DB) (err error) {
 		if _, err = tx.Exec(schemaV15); err != nil {
 			return err
 		}
+		version = 15
+	}
+	if version == 15 {
+		if _, err = tx.Exec(schemaV16); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("PRAGMA foreign_key_check")
 	if err != nil {
@@ -218,6 +224,21 @@ func migrateDB(db *sql.DB) (err error) {
 	}
 	return tx.Commit()
 }
+
+// The network owns the vote. Optional account attribution supports admin cleanup.
+const schemaV16 = `
+CREATE TABLE votes_v16 (
+ mod_id INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+ ip_hash TEXT NOT NULL,
+ value INTEGER NOT NULL CHECK(value IN (-1,1)),
+ user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+ PRIMARY KEY(mod_id,ip_hash)
+);
+INSERT INTO votes_v16(mod_id,ip_hash,value,user_id) SELECT mod_id,ip_hash,value,user_id FROM votes;
+DROP TABLE votes;
+ALTER TABLE votes_v16 RENAME TO votes;
+PRAGMA user_version=16;
+`
 
 // Older imports used an admin owner plus a current source to identify site-managed listings.
 const schemaV15 = `

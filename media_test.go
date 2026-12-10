@@ -355,7 +355,7 @@ func TestVersionOneMigrationPreservesListingsAndBuildsThumbnails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := a.readMod(1, 0)
+	m, err := a.readMod(1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestVersionOneMigrationPreservesListingsAndBuildsThumbnails(t *testing.T) {
 	if _, err = newApp(db, a.cfg); err != nil {
 		t.Fatal(err)
 	}
-	next, _ := a.readMod(1, 0)
+	next, _ := a.readMod(1)
 	if next.ImageURL != m.ImageURL {
 		t.Fatal("startup regenerated thumbnail twice")
 	}

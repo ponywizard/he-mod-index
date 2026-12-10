@@ -49,7 +49,7 @@ func TestIngestionPublicationPreservesReviewAndOwnershipRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := a.readMod(id, 0)
+	m, err := a.readMod(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestIngestionPublicationPreservesReviewAndOwnershipRules(t *testing.T) {
 	if err != nil || next != id {
 		t.Fatal(next, err)
 	}
-	m, _ = a.readMod(id, 0)
+	m, _ = a.readMod(id)
 	if m.Approval != "current" || m.Revision != 1 {
 		t.Fatal("description invalidated review", m)
 	}
@@ -79,7 +79,7 @@ func TestIngestionPublicationPreservesReviewAndOwnershipRules(t *testing.T) {
 	if err != nil || next != id {
 		t.Fatal(next, err)
 	}
-	m, _ = a.readMod(id, 0)
+	m, _ = a.readMod(id)
 	if m.Approval != "stale" || m.Revision != 2 {
 		t.Fatal("release kept current check", m)
 	}
@@ -353,7 +353,7 @@ func TestImageImportRevalidatesOwnerAfterFetch(t *testing.T) {
 	if err = a.importCandidateImage(context.Background(), c, id, u.ID, nil); err == nil {
 		t.Fatal("revoked importer saved image")
 	}
-	m, _ := a.readMod(id, 0)
+	m, _ := a.readMod(id)
 	if m.ImageURL != "" {
 		t.Fatal("revoked image persisted")
 	}
@@ -392,7 +392,7 @@ func TestStagingMergeIsAdditiveAndIdempotent(t *testing.T) {
 	if spent != 500 {
 		t.Fatal("duplicated API spending", spent)
 	}
-	got, err := target.readMod(m.ID, 0)
+	got, err := target.readMod(m.ID)
 	if err != nil || got.Name != m.Name || got.UserID != m.UserID {
 		t.Fatal("merge replaced existing listing", got, err)
 	}
@@ -513,7 +513,7 @@ func TestImportNameAliasesAndVersionDowngrades(t *testing.T) {
 	if err != nil || next != id {
 		t.Fatal("name alias duplicated", next, err)
 	}
-	m, _ := a.readMod(id, 0)
+	m, _ := a.readMod(id)
 	if m.Version != "2.1" || m.Revision != 1 {
 		t.Fatal("unknown version erased known release", m)
 	}

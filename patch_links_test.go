@@ -205,7 +205,7 @@ func TestManualPatchLink(t *testing.T) {
 		if len(got) != 1 || got[0] != (patchLink{ID: pair.to.ID, Name: pair.to.Name, Version: pair.to.Version, Relation: pair.relation, Manual: true}) {
 			t.Fatal(got)
 		}
-		after, err := a.readMod(pair.from.ID, 0)
+		after, err := a.readMod(pair.from.ID)
 		if err != nil || fingerprint(after) != fingerprint(pair.from) || after.UserID != pair.from.UserID || after.Revision != pair.from.Revision || after.UpdatedAt != pair.from.UpdatedAt {
 			t.Fatal(after, err)
 		}

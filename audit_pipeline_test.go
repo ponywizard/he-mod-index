@@ -78,7 +78,7 @@ func TestAuditPipelinePublishesPreservesApprovalAndManualEdits(t *testing.T) {
 	if err := a.processAuditJob(context.Background(), j, deps); err != nil {
 		t.Fatal(err)
 	}
-	got, err := a.readMod(m.ID, 0)
+	got, err := a.readMod(m.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestAuditPipelinePublishesPreservesApprovalAndManualEdits(t *testing.T) {
 	if err = a.processAuditJob(context.Background(), j, deps); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = a.readMod(m.ID, 0)
+	got, _ = a.readMod(m.ID)
 	jobs, _ = a.readAuditJobs(m.ID)
 	if got.Description != "Manual edit while reviewing" || jobs[0].MetadataState != "stale" {
 		t.Fatal("overwrote intervening edit", got, jobs)
@@ -140,7 +140,7 @@ func TestAuditPipelineSameURLReplacementAndStaleRelease(t *testing.T) {
 	if err := a.processAuditJob(context.Background(), j, deps); err != nil {
 		t.Fatal(err)
 	}
-	current, _ := a.readMod(m.ID, 0)
+	current, _ := a.readMod(m.ID)
 	jobs, _ := a.readAuditJobs(m.ID)
 	if summary := summarizeAudits(current, jobs, time.Now().Unix()); summary.State != "stale" || summary.Complete {
 		t.Fatal(summary)
@@ -211,7 +211,7 @@ func TestAuditMultipleDownloadsAndExpiry(t *testing.T) {
 	if _, err := a.db.Exec(`UPDATE mods SET downloads_json=? WHERE id=?`, string(raw), m.ID); err != nil {
 		t.Fatal(err)
 	}
-	m, _ = a.readMod(m.ID, 0)
+	m, _ = a.readMod(m.ID)
 	first := pipelineNext(t, a)
 	if err := a.processAuditJob(context.Background(), first, deps); err != nil {
 		t.Fatal(err)

@@ -102,6 +102,15 @@ async function screenshot(name) {
       body = Buffer.from(JSON.stringify(fixtureUser));
     }
     else if (url.pathname === '/api/tokens') body = Buffer.from('[]');
+    else if (url.pathname === '/api/mods/1/vote' && request.request.method === 'PUT') {
+      const m = catalog.find(m => m.id === 1);
+      const {value} = JSON.parse(request.request.postData);
+      m.rating += value - m.my_vote;
+      m.upvotes += Number(value === 1) - Number(m.my_vote === 1);
+      m.downvotes += Number(value === -1) - Number(m.my_vote === -1);
+      m.my_vote = value;
+      body = Buffer.from(JSON.stringify(m));
+    }
     else if (url.pathname === '/api/mods/5/claim' && request.request.method === 'POST') {
       Object.assign(catalog.find(m => m.id === 5), {user_id: fixtureUser.id, can_claim: false});
       body = Buffer.from('{"ok":true}');
@@ -323,12 +332,16 @@ async function screenshot(name) {
   await until("document.querySelectorAll('[data-index-mod]').length === 4");
   assert.equal(await evaluate("document.querySelector('#nav a[href=\"/login\"]').innerText"), 'Sign in');
   assert.equal(await evaluate("document.querySelectorAll('#nav a[href=\"/register\"], #nav a[href=\"/submit\"]').length"), 0);
-  assert(await evaluate("[...document.querySelectorAll('[data-vote]')].every(b => b.disabled)"));
+  await evaluate("document.querySelector('[data-mod=\"1\"] [data-vote=\"1\"]').click()");
+  await until("document.querySelector('[data-mod=\"1\"] [data-vote=\"1\"]')?.getAttribute('aria-pressed') === 'true'");
+  assert.equal(await evaluate("document.querySelector('[data-mod=\"1\"] .score').textContent"), '+13');
   assert.equal(await evaluate("document.querySelector('link[rel=alternate]').getAttribute('href')"), '/feed.xml');
   await evaluate("document.querySelector('#filter').value = 'Breeze'; document.querySelector('#filter').dispatchEvent(new Event('input'))");
   assert.equal(await evaluate("new URL(document.querySelector('#sign-in').href).searchParams.get('next')"), '/?q=Breeze');
   await evaluate("document.querySelector('a.mod-name[href=\"/mod/1\"]').click()");
   await until("Boolean(document.querySelector('.detail-header'))");
+  await evaluate("document.querySelector('[data-vote=\"1\"][aria-pressed=\"true\"]').click()");
+  await until("document.querySelector('.votes .score')?.textContent === '+12' && document.querySelector('[data-vote=\"1\"]')?.getAttribute('aria-pressed') === 'false'");
   await evaluate("document.querySelector('#sign-in').click()");
   await until("Boolean(document.querySelector('#auth-form'))");
   assert.equal(await evaluate("new URLSearchParams(location.search).get('next')"), '/mod/1');

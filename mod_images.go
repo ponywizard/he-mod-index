@@ -33,7 +33,7 @@ func (a *app) getModImages(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, err = a.readMod(id, 0); err != nil {
+	if _, err = a.readMod(id); err != nil {
 		return err
 	}
 	rows, err := a.db.QueryContext(r.Context(), `SELECT g.image_url,g.thumbnail_url,p.id,p.thread_id,p.posted_at,c.payload FROM mod_images g JOIN ingest_candidates c ON c.id=g.candidate_id AND c.mod_id=g.mod_id JOIN ingest_posts p ON p.id=c.post_id WHERE g.mod_id=? AND c.state='published' AND g.image_url<>'' ORDER BY p.posted_at DESC,p.id DESC,c.ordinal`, id)
@@ -115,7 +115,7 @@ func (a *app) retainCandidateImage(ctx context.Context, c importCandidate, modID
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	old, err := a.readMod(modID, 0)
+	old, err := a.readMod(modID)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (a *app) retainCandidateImage(ctx context.Context, c importCandidate, modID
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", 0, modID))
+	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, modID))
 	if err != nil {
 		return err
 	}
@@ -313,7 +313,7 @@ func (a *app) fillMissingGalleryCover(ctx context.Context, candidateID, modID, o
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", 0, modID))
+	current, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", nil, modID))
 	if err != nil {
 		return err
 	}

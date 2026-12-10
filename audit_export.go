@@ -12,7 +12,7 @@ func (a *app) getSecurityReviewText(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	m, err := a.readMod(id, 0)
+	m, err := a.readMod(id)
 	if err != nil {
 		return err
 	}

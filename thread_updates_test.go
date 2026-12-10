@@ -27,7 +27,7 @@ func followFixture(t *testing.T) (*app, *testClient, user, mod, importCandidate)
 	first := seedCandidate(t, a, 43720273, e)
 	w := admin.request("POST", fmt.Sprintf("/api/admin/imports/%d", first.ID), map[string]any{"action": "publish", "target_id": m.ID, "revision": m.Revision}, nil)
 	status(t, w, 200)
-	m, err := a.readMod(m.ID, 0)
+	m, err := a.readMod(m.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestThreadUpdatesDefaultPreservesOwnershipAndReleaseRules(t *testing.T) {
 	reviewer.provision(t, "reviewer", "reviewer")
 	status(t, reviewer.request("PUT", modPath(m)+"/approval", map[string]any{"approved": true, "revision": m.Revision}, nil), 200)
 	status(t, reviewer.request("PUT", modPath(m)+"/vote", map[string]int{"value": 1}, nil), 200)
-	m, _ = a.readMod(m.ID, 0)
+	m, _ = a.readMod(m.ID)
 	e := followRelease(first)
 	e.ImageURL = "https://example.org/first.png"
 	c := seedCandidate(t, a, 43721895, e)
@@ -68,14 +68,14 @@ func TestThreadUpdatesDefaultPreservesOwnershipAndReleaseRules(t *testing.T) {
 	if !state.Enabled || state.Paused || !state.HasSource {
 		t.Fatal(state)
 	}
-	unchanged, _ := a.readMod(m.ID, 0)
+	unchanged, _ := a.readMod(m.ID)
 	if !reflect.DeepEqual(m, unchanged) {
 		t.Fatal("opt-in changed listing content or ownership", m, unchanged)
 	}
 	if err := a.publishPending(context.Background(), owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := a.readMod(m.ID, 0)
+	after, _ := a.readMod(m.ID)
 	if after.UserID != m.UserID || after.Version != "0.6.2" || after.Revision != m.Revision+1 || after.Approval != "stale" || after.Rating != 1 || after.Description != m.Description || after.ShortDescription != m.ShortDescription || after.CreatedAt != m.CreatedAt || after.UpdatedAt != c.Source.Time || after.ImageURL == "" {
 		t.Fatal("opt-in update lost data or skipped the release/image", after)
 	}
@@ -121,7 +121,7 @@ func TestThreadUpdatesKeepAmbiguityAndChronologyChecks(t *testing.T) {
 			}
 		})
 	}
-	after, _ := a.readMod(m.ID, 0)
+	after, _ := a.readMod(m.ID)
 	if !reflect.DeepEqual(m, after) {
 		t.Fatal("held update changed listing", after)
 	}
@@ -148,7 +148,7 @@ func TestThreadUpdatesDoNotClearManualEditHold(t *testing.T) {
 	if state.Paused {
 		t.Fatal("explicit release review did not resume following", state)
 	}
-	after, _ := a.readMod(m.ID, 0)
+	after, _ := a.readMod(m.ID)
 	if after.Description != m.Description || after.UserID != m.UserID {
 		t.Fatal("review lost manual description or ownership", after)
 	}
@@ -237,7 +237,7 @@ func TestThreadUpdateOptOutDuringImageFetch(t *testing.T) {
 	if err := a.importCandidateImage(context.Background(), c, m.ID, owner.ID, nil); err == nil {
 		t.Fatal("opt-out during fetch was ignored")
 	}
-	after, _ := a.readMod(m.ID, 0)
+	after, _ := a.readMod(m.ID)
 	files, err := filepath.Glob(filepath.Join(a.cfg.DataDir, "uploads", "*"))
 	if err != nil || len(files) != 0 || after.ImageURL != "" {
 		t.Fatal("revoked image or files persisted", files, err)
@@ -252,7 +252,7 @@ func TestThreadUpdateMigrationPreservesDataAndCascades(t *testing.T) {
 	if err := migrateDB(a.db); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := a.readMod(m.ID, 0)
+	after, _ := a.readMod(m.ID)
 	if !reflect.DeepEqual(m, after) {
 		t.Fatal("migration changed listing", after)
 	}
@@ -281,7 +281,7 @@ func TestExactTitleUpdateAndRestore(t *testing.T) {
 	e.ImageURL = "https://example.org/first.png"
 	first := seedCandidate(t, a, 43733242, e)
 	status(t, admin.request("POST", fmt.Sprintf("/api/admin/imports/%d", first.ID), map[string]any{"action": "publish", "target_id": m.ID, "revision": m.Revision}, nil), 200)
-	before, err := a.readMod(m.ID, 0)
+	before, err := a.readMod(m.ID)
 	if err != nil || before.ImageURL == "" {
 		t.Fatal(before, err)
 	}
@@ -299,7 +299,7 @@ func TestExactTitleUpdateAndRestore(t *testing.T) {
 	if err = a.publishPending(context.Background(), owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	held, _ := a.readMod(m.ID, 0)
+	held, _ := a.readMod(m.ID)
 	if held.Version != "1.5" {
 		t.Fatal("explicit opt-out ignored", held)
 	}
@@ -307,7 +307,7 @@ func TestExactTitleUpdateAndRestore(t *testing.T) {
 	if err = a.publishPending(context.Background(), owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	current, _ := a.readMod(m.ID, 0)
+	current, _ := a.readMod(m.ID)
 	if current.UserID != before.UserID || current.Version != "1.7" || current.DownloadURL != e.Downloads[0].URL || current.Revision != before.Revision+1 || current.ImageURL == before.ImageURL {
 		t.Fatal("changed-hosted-file update failed", current)
 	}
@@ -327,7 +327,7 @@ func TestExactTitleUpdateAndRestore(t *testing.T) {
 	if err := a.publishPending(context.Background(), owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := a.readMod(m.ID, 0)
+	after, _ := a.readMod(m.ID)
 	if after.UserID != before.UserID || after.Revision != current.Revision+1 || fingerprint(after) != fingerprint(before) || after.SourceURL != before.SourceURL || after.UpdatedAt != before.UpdatedAt {
 		t.Fatal("restore lost previous listing", before, after)
 	}
@@ -357,7 +357,7 @@ func TestManualEditInvalidatesAutomaticReleaseRestore(t *testing.T) {
 	if state.UndoVersion != m.Version {
 		t.Fatal(state)
 	}
-	current, _ := a.readMod(m.ID, 0)
+	current, _ := a.readMod(m.ID)
 	current.Description = "A later manual correction."
 	status(t, admin.request("PUT", modPath(m), current.modInput, nil), 200)
 	status(t, admin.request("POST", path+"/undo", map[string]string{"etag": state.ETag}, nil), 409)

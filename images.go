@@ -215,7 +215,7 @@ func cropFromQuery(r *http.Request) (*cropRect, error) {
 	}
 	return &c, nil
 }
-func (a *app) replaceImage(w http.ResponseWriter, i identity, m mod, media storedImage, recrop bool) error {
+func (a *app) replaceImage(w http.ResponseWriter, r *http.Request, i identity, m mod, media storedImage, recrop bool) error {
 	saved := false
 	defer func() {
 		if !saved {
@@ -243,7 +243,7 @@ func (a *app) replaceImage(w http.ResponseWriter, i identity, m mod, media store
 	}
 	saved = true
 	a.removeImage(m.ImageURL, m.ID)
-	result, err := a.readMod(m.ID, i.User.ID)
+	result, err := a.readModForIP(m.ID, a.voteIPHash(r))
 	if err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func (a *app) uploadImage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.replaceImage(w, i, m, media, false)
+	return a.replaceImage(w, r, i, m, media, false)
 }
 func (a *app) recropImage(w http.ResponseWriter, r *http.Request) error {
 	i, m, err := a.ownedMod(r)
@@ -310,7 +310,7 @@ func (a *app) recropImage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.replaceImage(w, i, m, media, true)
+	return a.replaceImage(w, r, i, m, media, true)
 }
 func (a *app) previewImage(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.require(r, false); err != nil {

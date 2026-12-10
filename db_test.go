@@ -49,7 +49,7 @@ func TestVersionFiveMigrationPreservesDataAndCascades(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := a.readMod(13, 9)
+	m, err := a.readModForIP(13, "ip-hash")
 	if err != nil || m.UserID != 7 || m.Author != "Anonymous" || m.ApprovedBy != "reviewer" || m.Approval != "current" || m.Revision != 3 || m.Rating != 1 || m.MyVote != 1 || len(m.Downloads) != 1 {
 		t.Fatalf("migration lost listing data: %+v, %v", m, err)
 	}
@@ -66,14 +66,14 @@ func TestVersionFiveMigrationPreservesDataAndCascades(t *testing.T) {
 	if err = migrateDB(db); err != nil {
 		t.Fatal(err)
 	}
-	next, err := a.readMod(13, 9)
+	next, err := a.readModForIP(13, "ip-hash")
 	if err != nil || !reflect.DeepEqual(m, next) {
 		t.Fatal("repeat migration changed listing", next, err)
 	}
 	if _, err = db.Exec("DELETE FROM users WHERE id=9"); err != nil {
 		t.Fatal(err)
 	}
-	m, err = a.readMod(13, 0)
+	m, err = a.readMod(13)
 	if err != nil || m.Approval != "none" || m.Rating != 0 {
 		t.Fatal("reviewer deletion did not clear approval and votes", m, err)
 	}
@@ -88,7 +88,7 @@ func TestVersionFiveMigrationPreservesDataAndCascades(t *testing.T) {
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.readMod(13, 0); err != nil {
+	if _, err = a.readMod(13); err != nil {
 		t.Fatal("cascade did not roll back", err)
 	}
 	if _, err = db.Exec("DELETE FROM users WHERE id=7"); err != nil {

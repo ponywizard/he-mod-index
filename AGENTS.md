@@ -7,7 +7,9 @@
   for tests; never provision accounts in or alter the operator's live database.
 - Maintain ownership and token-scope checks on every write. Never trust forwarded
   client IPs except through configured proxy CIDRs. Keep browser CSRF protection.
-- Foreign-key cascades must remove a deleted user's mods and votes atomically.
+- Voting is public, with one vote per mod and hashed client IP (IPv6 /64).
+  Keep signed-in vote attribution for account deletion. Foreign-key cascades
+  must remove a deleted user's mods and attributed votes atomically.
 - Approval belongs to a release revision. A new version or change to the set of
   download URLs fades the check. Filename/order, descriptive, and image/crop
   changes retain it. Only reviewer sessions may approve.

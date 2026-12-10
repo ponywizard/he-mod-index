@@ -135,7 +135,7 @@ func TestAuditInvalidMetadataCannotEditListing(t *testing.T) {
 	if err := a.processAuditJob(context.Background(), pipelineNext(t, a), deps); err != nil {
 		t.Fatal(err)
 	}
-	got, err := a.readMod(m.ID, 0)
+	got, err := a.readMod(m.ID)
 	if err != nil || got.Name != m.Name {
 		t.Fatal("bad editorial applied", got, err)
 	}

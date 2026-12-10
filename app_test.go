@@ -223,28 +223,48 @@ func TestVotesAndDeletionCascades(t *testing.T) {
 	own := voter.addMod(t, "Voter's mod")
 	second := client(a, "192.0.2.12")
 	second.register(t, "second")
-	third := client(a, "192.0.2.13")
-	third.register(t, "third")
-	put := func(c *testClient, value int) *httptest.ResponseRecorder {
-		return c.request("PUT", modPath(m)+"/vote", map[string]int{"value": value}, nil)
+	guest := client(a, voter.ip)
+	put := func(c *testClient, value, wantRating int) {
+		t.Helper()
+		w := c.request("PUT", modPath(m)+"/vote", map[string]int{"value": value}, nil)
+		status(t, w, 200)
+		got := readJSON[mod](t, w)
+		if got.MyVote != value || got.Rating != wantRating {
+			t.Fatalf("vote %d from %s: my_vote=%d, rating=%d, want rating %d", value, c.ip, got.MyVote, got.Rating, wantRating)
+		}
 	}
-	status(t, put(client(a, "192.0.2.14"), 1), 401)
-	status(t, put(voter, 1), 200)
-	status(t, put(voter, 1), 200)
-	got := readJSON[mod](t, put(voter, -1))
-	if got.Rating != -1 || got.Downvotes != 1 {
-		t.Fatalf("toggle duplicated vote: %+v", got)
+	put(guest, 1, 1)
+	put(voter, 1, 1)
+	second.ip = guest.ip
+	put(second, -1, -1)
+	got := readJSON[mod](t, guest.request("GET", modPath(m), nil, nil))
+	if got.MyVote != -1 || got.Downvotes != 1 || got.Upvotes != 0 {
+		t.Fatal("signed-out detail did not reflect the shared vote", got)
 	}
-	second.ip = voter.ip
-	status(t, put(second, 1), 409)
+	for c, want := range map[*testClient]int{guest: -1, owner: 0} {
+		list := readJSON[[]mod](t, c.request("GET", "/api/mods", nil, nil))
+		found := false
+		for _, listing := range list {
+			if listing.ID == m.ID {
+				found = listing.Rating == -1 && listing.MyVote == want
+			}
+		}
+		if !found {
+			t.Fatalf("missing listing with my_vote %d for %s", want, c.ip)
+		}
+	}
+	put(guest, 0, 0)
+	put(guest, 0, 0)
+	put(guest, 1, 1)
 	second.ip = "192.0.2.12"
-	status(t, put(second, 1), 200)
-	voter.ip = second.ip
-	status(t, put(voter, 1), 409)
-	voter.ip = "192.0.2.11"
-	status(t, put(third, 1), 200)
-	status(t, put(third, 0), 200)
-	status(t, put(third, 0), 200)
+	put(second, -1, 0)
+	voter.ip = "192.0.2.13"
+	put(voter, 1, 1)
+	voter.ip = "192.0.2.14"
+	put(voter, 1, 2)
+	status(t, guest.request("PUT", modPath(m)+"/vote", map[string]int{"value": -1}, map[string]string{"Origin": "https://foreign.example"}), 403)
+	status(t, guest.request("PUT", modPath(m)+"/vote", map[string]int{"value": -1}, map[string]string{"Sec-Fetch-Site": "cross-site"}), 403)
+	status(t, voter.request("PUT", modPath(m)+"/vote", map[string]int{"value": -1}, map[string]string{"X-CSRF-Token": ""}), 403)
 	status(t, voter.request("PUT", modPath(m)+"/vote", map[string]int{"value": 2}, nil), 400)
 	status(t, voter.request("PUT", modPath(m)+"/vote", map[string]int{}, nil), 400)
 	status(t, second.request("DELETE", modPath(own), nil, nil), 403)
@@ -254,8 +274,8 @@ func TestVotesAndDeletionCascades(t *testing.T) {
 	status(t, admin.request("DELETE", fmt.Sprintf("/api/admin/users/%d", adminUser.ID), nil, nil), 400)
 	status(t, admin.request("DELETE", fmt.Sprintf("/api/admin/users/%d", v.ID), nil, nil), 200)
 	got = readJSON[mod](t, owner.request("GET", modPath(m), nil, nil))
-	if got.Rating != 1 {
-		t.Fatalf("deleted user's vote remains: %+v", got)
+	if got.Upvotes != 1 || got.Downvotes != 1 || got.Rating != 0 {
+		t.Fatalf("account deletion should leave the guest and second account's votes: %+v", got)
 	}
 	status(t, owner.request("GET", modPath(own), nil, nil), 404)
 	status(t, voter.request("POST", "/api/mods", sampleMod("Gone"), nil), 401)

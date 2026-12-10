@@ -100,7 +100,7 @@ const modSelect = `SELECT m.id,m.user_id,(unclaimed.mod_id IS NOT NULL),
  COALESCE((SELECT SUM(value) FROM votes WHERE mod_id=m.id),0),
  (SELECT COUNT(*) FROM votes WHERE mod_id=m.id AND value=1),
  (SELECT COUNT(*) FROM votes WHERE mod_id=m.id AND value=-1),
- COALESCE((SELECT value FROM votes WHERE mod_id=m.id AND user_id=?),0),
+ COALESCE((SELECT value FROM votes WHERE mod_id=m.id AND ip_hash=?),0),
  COALESCE(s.source_url,''),(` + hideListingCredit + `),
  CASE WHEN ` + hideListingCredit + ` THEN '' ELSE COALESCE((
    SELECT min(f.manifest->>'author')
@@ -127,8 +127,16 @@ func scanMod(s scanner) (mod, error) {
 	}
 	return m, err
 }
-func (a *app) readMod(id, viewer int64) (mod, error) {
-	m, err := scanMod(a.db.QueryRow(modSelect+" WHERE m.id=?", viewer, id))
+func (a *app) voteIPHash(r *http.Request) string {
+	return a.keyed("ip:" + a.clientIP(r))
+}
+
+func (a *app) readMod(id int64) (mod, error) {
+	return a.readModForIP(id, "")
+}
+
+func (a *app) readModForIP(id int64, voteIPHash string) (mod, error) {
+	m, err := scanMod(a.db.QueryRow(modSelect+" WHERE m.id=?", voteIPHash, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, problem(404, "Mod not found.")
 	}
@@ -139,11 +147,7 @@ func (a *app) listMods(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var uid int64
-	if i.User != nil {
-		uid = i.User.ID
-	}
-	rows, err := a.db.Query(modSelect+" ORDER BY m.updated_at DESC,m.id DESC", uid)
+	rows, err := a.db.Query(modSelect+" ORDER BY m.updated_at DESC,m.id DESC", a.voteIPHash(r))
 	if err != nil {
 		return err
 	}
@@ -171,15 +175,11 @@ func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var uid int64
-	if i.User != nil {
-		uid = i.User.ID
-	}
 	id, err := idParam(r)
 	if err != nil {
 		return err
 	}
-	m, err := a.readMod(id, uid)
+	m, err := a.readModForIP(id, a.voteIPHash(r))
 	if err != nil {
 		return err
 	}
@@ -214,7 +214,7 @@ func (a *app) claimMod(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", i.User.ID, id))
+	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(404, "Mod not found.")
 	}
@@ -297,7 +297,7 @@ func (a *app) createMod(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	media.ImageURL = ""
-	m, err := a.readMod(id, i.User.ID)
+	m, err := a.readModForIP(id, a.voteIPHash(r))
 	if err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func (a *app) ownedMod(r *http.Request) (identity, mod, error) {
 	if err != nil {
 		return i, mod{}, err
 	}
-	m, err := a.readMod(id, i.User.ID)
+	m, err := a.readModForIP(id, a.voteIPHash(r))
 	if err != nil {
 		return i, m, err
 	}
@@ -360,7 +360,7 @@ func (a *app) updateMod(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", 0, old.ID))
+	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, old.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(409, "Mod changed. Reload and try again.")
 	}
@@ -407,7 +407,7 @@ func (a *app) updateMod(w http.ResponseWriter, r *http.Request) error {
 		a.removeImage(old.ImageURL, old.ID)
 	}
 	media.ImageURL = ""
-	m, err := a.readMod(old.ID, i.User.ID)
+	m, err := a.readModForIP(old.ID, a.voteIPHash(r))
 	if err != nil {
 		return err
 	}
@@ -443,7 +443,7 @@ func (a *app) deleteMod(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, 200, map[string]bool{"ok": true})
 }
 func (a *app) vote(w http.ResponseWriter, r *http.Request) error {
-	i, err := a.require(r, true)
+	i, err := a.checkCredentials(r, true)
 	if err != nil {
 		return err
 	}
@@ -463,7 +463,14 @@ func (a *app) vote(w http.ResponseWriter, r *http.Request) error {
 	if in.Value == nil || *in.Value < -1 || *in.Value > 1 {
 		return problem(400, "Vote must be -1, 0, or 1.")
 	}
-	tx, err := a.beginWrite(i)
+	var tx *sql.Tx
+	var userID *int64
+	if i.User == nil {
+		tx, err = a.db.Begin()
+	} else {
+		userID = &i.User.ID
+		tx, err = a.beginWrite(i)
+	}
 	if err != nil {
 		return err
 	}
@@ -475,24 +482,22 @@ func (a *app) vote(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	ipHash := a.voteIPHash(r)
 	if *in.Value == 0 {
-		if _, err = tx.Exec("DELETE FROM votes WHERE mod_id=? AND user_id=?", id, i.User.ID); err != nil {
-			return err
-		}
+		_, err = tx.Exec("DELETE FROM votes WHERE mod_id=? AND ip_hash=?", id, ipHash)
 	} else {
-		_, err = tx.Exec(`INSERT INTO votes(mod_id,user_id,ip_hash,value) VALUES(?,?,?,?) ON CONFLICT(mod_id,user_id) DO UPDATE SET ip_hash=excluded.ip_hash,value=excluded.value`, id, i.User.ID, a.keyed("ip:"+a.clientIP(r)), *in.Value)
-		if err != nil {
-			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-				return problem(409, "This network already has a vote on this mod.")
-			}
-			return err
-		}
+		_, err = tx.Exec(`INSERT INTO votes(mod_id,ip_hash,value,user_id) VALUES(?,?,?,?)
+			ON CONFLICT(mod_id,ip_hash) DO UPDATE SET value=excluded.value,user_id=excluded.user_id
+			WHERE votes.value<>excluded.value`, id, ipHash, *in.Value, userID)
 	}
-	if err = tx.Commit(); err != nil {
+	if err != nil {
 		return err
 	}
-	m, err := a.readMod(id, i.User.ID)
+	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", ipHash, id))
 	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	return writeJSON(w, 200, m)
@@ -540,7 +545,7 @@ func (a *app) approve(w http.ResponseWriter, r *http.Request) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	m, err := a.readMod(id, i.User.ID)
+	m, err := a.readModForIP(id, a.voteIPHash(r))
 	if err != nil {
 		return err
 	}

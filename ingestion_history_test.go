@@ -34,7 +34,7 @@ func TestHistoryAcceptancePreservesReleaseAndManualContent(t *testing.T) {
 			reviewer.provision(t, "reviewer", "reviewer")
 			status(t, reviewer.request("PUT", modPath(m)+"/approval", map[string]any{"approved": true, "revision": m.Revision}, nil), 200)
 			status(t, reviewer.request("PUT", modPath(m)+"/vote", map[string]any{"value": 1}, nil), 200)
-			before, _ := a.readMod(m.ID, 0)
+			before, _ := a.readMod(m.ID)
 			imageCalls := *calls
 			e := exampleExtraction()
 			e.ImageURL = "https://example.org/old.png"
@@ -45,7 +45,7 @@ func TestHistoryAcceptancePreservesReleaseAndManualContent(t *testing.T) {
 			if readJSON[map[string]any](t, w)["warning"] != "" {
 				t.Fatal(w.Body.String())
 			}
-			after, _ := a.readMod(m.ID, 0)
+			after, _ := a.readMod(m.ID)
 			if fingerprint(after) != fingerprint(before) || after.UserID != before.UserID || after.Author != before.Author || after.Revision != before.Revision || after.Approval != "current" || after.Rating != 1 || after.SourceURL != before.SourceURL {
 				t.Fatal("history changed current release, manual content, ownership, votes or approval", before, after)
 			}
@@ -135,7 +135,7 @@ func TestHistoryRebuildsGeneratedOverviewButKeepsManualDescription(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, _ := a.readMod(id, 0)
+	m, _ := a.readMod(id)
 	if _, err = a.db.Exec("INSERT INTO mod_overviews(mod_id,post_id) VALUES(?,?)", id, current.PostID); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestHistoryRebuildsGeneratedOverviewButKeepsManualDescription(t *testing.T)
 	if err = a.summarizePending(context.Background(), model, owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := a.readMod(id, 0)
+	got, _ := a.readMod(id)
 	if got.Description != "Complete history overview" || calls != 1 || got.Revision != m.Revision {
 		t.Fatal(got, calls)
 	}
@@ -174,7 +174,7 @@ func TestHistoryRebuildsGeneratedOverviewButKeepsManualDescription(t *testing.T)
 	if err = a.summarizePending(context.Background(), model, owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = a.readMod(id, 0)
+	got, _ = a.readMod(id)
 	if calls != 1 || got.Description != "Manual correction" {
 		t.Fatal("history overwrote manual description", got, calls)
 	}
@@ -192,7 +192,7 @@ func TestNewerHistoryDoesNotSelectCurrentRelease(t *testing.T) {
 	if _, err := a.publishCandidate(context.Background(), next.ID, owner.ID, nil, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := a.readMod(m.ID, 0)
+	got, _ := a.readMod(m.ID)
 	if got.Version != "2.5" || got.UpdatedAt != c.Source.Time {
 		t.Fatal("release update lost history dates", got)
 	}

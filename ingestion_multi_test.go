@@ -109,7 +109,7 @@ func TestContextResolvedUpdateAfterUncertainScreening(t *testing.T) {
 	if err := a.publishPending(context.Background(), owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	after, err := a.readMod(m.ID, 0)
+	after, err := a.readMod(m.ID)
 	if err != nil || after.Version != "0.6.2" || after.UserID != m.UserID || after.Description != m.Description {
 		t.Fatal("context-resolved update did not reach the original listing", after, err)
 	}
@@ -138,7 +138,7 @@ func TestMultipleModsKeepIndependentReleasesAndHistory(t *testing.T) {
 		if err := a.db.QueryRow("SELECT mod_id FROM ingest_candidates WHERE id=?", c.ID).Scan(&ids[i]); err != nil {
 			t.Fatal(err)
 		}
-		m, err := a.readMod(ids[i], 0)
+		m, err := a.readMod(ids[i])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestMultipleModsKeepIndependentReleasesAndHistory(t *testing.T) {
 	reviewer := client(a, "192.0.2.2")
 	reviewer.provision(t, "reviewer", "reviewer")
 	for _, id := range ids {
-		m, _ := a.readMod(id, 0)
+		m, _ := a.readMod(id)
 		status(t, reviewer.request("PUT", modPath(m)+"/approval", map[string]any{"approved": true, "revision": m.Revision}, nil), 200)
 	}
 	// A later update can quote older accepted history and still change only its mod.
@@ -179,12 +179,12 @@ func TestMultipleModsKeepIndependentReleasesAndHistory(t *testing.T) {
 	single[0].Version = "1.1"
 	single[0].Downloads = []download{{Filename: "new.zip", URL: "https://example.org/new.zip"}}
 	extractMultiFixture(t, a, 43721461, single)
-	beforeOther, _ := a.readMod(ids[1], 0)
+	beforeOther, _ := a.readMod(ids[1])
 	if err := a.publishPending(context.Background(), owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	afterFirst, _ := a.readMod(ids[0], 0)
-	afterOther, _ := a.readMod(ids[1], 0)
+	afterFirst, _ := a.readMod(ids[0])
+	afterOther, _ := a.readMod(ids[1])
 	if afterFirst.Version != "1.1" || afterFirst.Approval == "current" || afterOther.Approval != "current" || fingerprint(beforeOther) != fingerprint(afterOther) {
 		t.Fatal("update crossed release boundaries", afterFirst, afterOther)
 	}
@@ -241,9 +241,9 @@ func TestMultiModDecisionsDoNotAffectSiblingCandidates(t *testing.T) {
 		t.Fatal("ambiguous shared post was assigned", err)
 	}
 	// Dismissing a sibling leaves the accepted listing and its immutable history intact.
-	before, _ := a.readMod(firstID, 0)
+	before, _ := a.readMod(firstID)
 	status(t, admin.request("POST", fmt.Sprintf("/api/admin/imports/%d", candidates[1].ID), map[string]any{"action": "reject"}, nil), 200)
-	after, _ := a.readMod(firstID, 0)
+	after, _ := a.readMod(firstID)
 	if fingerprint(before) != fingerprint(after) {
 		t.Fatal("sibling dismissal changed listing")
 	}

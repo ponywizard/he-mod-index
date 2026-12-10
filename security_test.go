@@ -227,7 +227,7 @@ func TestPendingWritesRejectRevokedCredentials(t *testing.T) {
 				status(t, owner.request("POST", "/api/logout", nil, nil), 200)
 			}
 			status(t, finish(), 401)
-			current, err := a.readMod(m.ID, u.ID)
+			current, err := a.readMod(m.ID)
 			if err != nil || !reflect.DeepEqual(m, current) {
 				t.Fatal("revoked request changed mod", current, err)
 			}

@@ -165,12 +165,19 @@ func (a *app) authenticate(r *http.Request) (identity, error) {
 	return i, nil
 }
 func (a *app) require(r *http.Request, browserOnly bool) (identity, error) {
-	i, err := a.authenticate(r)
-	if err != nil {
-		return i, err
-	}
-	if i.User == nil {
+	i, err := a.checkCredentials(r, browserOnly)
+	if err == nil && i.User == nil {
 		return i, problem(401, "Sign in required.")
+	}
+	return i, err
+}
+
+// A guest has no credential to check. When one is present, enforce token scope
+// and session CSRF protection even for actions that guests can take.
+func (a *app) checkCredentials(r *http.Request, browserOnly bool) (identity, error) {
+	i, err := a.authenticate(r)
+	if err != nil || i.User == nil {
+		return i, err
 	}
 	if browserOnly && i.Bearer {
 		return i, problem(403, "Upload tokens can only manage mods and images.")

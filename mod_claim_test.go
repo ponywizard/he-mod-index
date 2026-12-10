@@ -52,7 +52,7 @@ func TestCreatorClaimsAndDeletesImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	status(t, other.request("PUT", path+"/vote", map[string]int{"value": 1}, nil), 200)
-	before, err := a.readMod(id, 0)
+	before, err := a.readMod(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestLegacyImportClaimEligibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, listing := range []mod{personal, owned, {ID: importID}} {
-		m, err := a.readMod(listing.ID, 0)
+		m, err := a.readMod(listing.ID)
 		if err != nil || m.unclaimedImport != (listing.ID == importID) {
 			t.Fatal("incorrect migration eligibility", m, err)
 		}

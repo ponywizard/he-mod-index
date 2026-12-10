@@ -26,7 +26,7 @@ func TestOverviewUsesPublishedHistoryAndKeepsSourceDates(t *testing.T) {
 	if _, err = a.publishCandidate(context.Background(), second.ID, owner.ID, nil, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := a.readMod(id, 0)
+	before, _ := a.readMod(id)
 	if before.Description != "Fish in ponds using a fishing rod. Install in the mods directory." || before.CreatedAt != first.Source.Time || before.UpdatedAt != second.Source.Time {
 		t.Fatal("update replaced overview or used import dates", before)
 	}
@@ -80,7 +80,7 @@ func TestOverviewUsesPublishedHistoryAndKeepsSourceDates(t *testing.T) {
 	if err = a.summarizeMod(context.Background(), model, id, owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := a.readMod(id, 0)
+	got, _ := a.readMod(id)
 	if got.Description != overall.Description || got.ShortDescription != overall.ShortDescription || got.Revision != before.Revision || got.Approval != "current" || got.CreatedAt != first.Source.Time || got.UpdatedAt != second.Source.Time {
 		t.Fatal("summary changed release metadata", got)
 	}
@@ -103,13 +103,13 @@ func TestOverviewUsesPublishedHistoryAndKeepsSourceDates(t *testing.T) {
 	if _, err = a.publishCandidate(context.Background(), next.ID, owner.ID, nil, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = a.readMod(id, 0)
+	got, _ = a.readMod(id)
 	got.Description = "Operator correction."
 	status(t, admin.request("PUT", modPath(got), got.modInput, nil), 200)
 	if err = a.summarizeMod(context.Background(), model, id, owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = a.readMod(id, 0)
+	got, _ = a.readMod(id)
 	if calls != 2 || got.Description != "Operator correction." || got.UpdatedAt != next.Source.Time {
 		t.Fatal("summary overwrote manual correction or changed source date", calls, got)
 	}
@@ -133,7 +133,7 @@ func TestOverviewRejectsConcurrentChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			before, _ := a.readMod(id, 0)
+			before, _ := a.readMod(id)
 			history, err := readModHistory(context.Background(), a.db, id)
 			if err != nil {
 				t.Fatal(err)
@@ -156,7 +156,7 @@ func TestOverviewRejectsConcurrentChanges(t *testing.T) {
 			if err = a.saveOverview(context.Background(), before, c.PostID, historyFingerprint(history), modOverview{"Overview", "Should not save"}); err == nil {
 				t.Fatal("saved stale model output")
 			}
-			got, _ := a.readMod(id, 0)
+			got, _ := a.readMod(id)
 			if got.Description == "Should not save" {
 				t.Fatal(got)
 			}
@@ -178,7 +178,7 @@ func TestVersionSevenBackfillsOnlyImportedDates(t *testing.T) {
 	if _, err = a.publishCandidate(context.Background(), second.ID, owner.ID, nil, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := a.readMod(id, 0)
+	before, _ := a.readMod(id)
 	normal := e.input()
 	normal.Name = "Manual listing"
 	response := admin.request("POST", "/api/mods", normal, nil)
@@ -190,8 +190,8 @@ func TestVersionSevenBackfillsOnlyImportedDates(t *testing.T) {
 	if err = migrateDB(a.db); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := a.readMod(id, 0)
-	other, _ := a.readMod(manual.ID, 0)
+	got, _ := a.readMod(id)
+	other, _ := a.readMod(manual.ID)
 	if got.CreatedAt != first.Source.Time || got.UpdatedAt != second.Source.Time || fingerprint(got) != fingerprint(before) || got.Revision != before.Revision || other.CreatedAt != manual.CreatedAt || other.UpdatedAt != manual.UpdatedAt {
 		t.Fatal("migration damaged content/dates", got, other)
 	}

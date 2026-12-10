@@ -296,7 +296,7 @@ func matchImport(tx *sql.Tx, c importCandidate) (int64, error) {
 	if strings.Contains(c.Entry.Name, "/") {
 		return 0, problem(409, "Possible combined mod names; confirm listing identity.")
 	}
-	rows, err := tx.Query(modSelect+" ORDER BY m.id", 0)
+	rows, err := tx.Query(modSelect+" ORDER BY m.id", nil)
 	if err != nil {
 		return 0, err
 	}
@@ -491,7 +491,7 @@ func (a *app) publishCandidate(ctx context.Context, id, owner int64, actor *iden
 	}
 	var old mod
 	if modID > 0 {
-		old, err = scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", 0, modID))
+		old, err = scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, modID))
 		if err != nil {
 			return 0, err
 		}
@@ -553,7 +553,7 @@ func (a *app) publishCandidate(ctx context.Context, id, owner int64, actor *iden
 			return 0, err
 		}
 	}
-	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", 0, modID))
+	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, modID))
 	if err != nil {
 		return 0, err
 	}

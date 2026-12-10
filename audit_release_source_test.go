@@ -74,7 +74,7 @@ func TestSourceOnlyPublicationCannotApproveOrApplyMetadata(t *testing.T) {
 	if _, err := a.db.Exec("UPDATE mods SET download_url=?,downloads_json=?,approved_by=?,approved_revision=revision,approved_at=1 WHERE id=?", listed, string(downloads), m.UserID, m.ID); err != nil {
 		t.Fatal(err)
 	}
-	m, _ = a.readMod(m.ID, 0)
+	m, _ = a.readMod(m.ID)
 	deps.Resolve = func(context.Context, string) (string, error) { return resolved, nil }
 	deps.Review = func(_ context.Context, in auditInspection, c auditContext) (auditReport, error) {
 		r := pipelineTestReport(in, c)
@@ -89,7 +89,7 @@ func TestSourceOnlyPublicationCannotApproveOrApplyMetadata(t *testing.T) {
 	if !p.Fresh || !p.ModelReviewed || p.Complete || p.State != "incomplete" || p.Status != "partial_review" || !strings.Contains(p.Scope, "Shipped packages") || len(p.Issues) != 1 || p.Issues[0].Code != "release_source_only" || p.ResolvedURL != resolved {
 		t.Fatalf("unsafe source projection: %+v", p)
 	}
-	got, _ := a.readMod(m.ID, 0)
+	got, _ := a.readMod(m.ID)
 	if got.ShortDescription != m.ShortDescription || got.Revision != m.Revision || got.UserID != m.UserID || got.Approval != "current" || got.DownloadURL != listed {
 		t.Fatal("source review altered listing", got)
 	}

@@ -39,7 +39,7 @@ func TestPruneRecommendationsAndRepeatedDownloads(t *testing.T) {
 	}
 	rejected := seedCandidate(t, a, 40000005, e)
 	a.db.Exec("UPDATE ingest_candidates SET state='rejected',reason='Operator decision' WHERE id=?", rejected.ID)
-	before, _ := a.readMod(id, 0)
+	before, _ := a.readMod(id)
 	for _, dry := range []bool{true, false} {
 		out, err := a.prunePendingImports(context.Background(), dry)
 		if err != nil || len(out) != 2 || out[0].ID != repeat.ID || out[1].ID != quoted.ID {
@@ -61,7 +61,7 @@ func TestPruneRecommendationsAndRepeatedDownloads(t *testing.T) {
 			t.Fatal(cid, state)
 		}
 	}
-	after, _ := a.readMod(id, 0)
+	after, _ := a.readMod(id)
 	if fingerprint(before) != fingerprint(after) {
 		t.Fatal("prune modified published content")
 	}
@@ -97,7 +97,7 @@ func TestSourceAttachmentAuthorizationAndCache(t *testing.T) {
 	if w.Header().Get("Content-Type") != "image/jpeg" {
 		t.Fatal(w.Header())
 	}
-	m, _ := a.readMod(id, 0)
+	m, _ := a.readMod(id)
 	if m.ImageURL != "" {
 		t.Fatal("preview changed cover")
 	}

@@ -119,8 +119,9 @@ coverage limitations. All current downloads
 need fresh complete reviews for a green icon. Download checks expire after 24
 hours; changed file bytes require their own report even at the same URL.
 
-`rating`, `upvotes`, and `downvotes` are public aggregates. Anonymous reads have
-`my_vote: 0`. Reading the index does not require voting or signing in.
+`rating`, `upvotes`, and `downvotes` are public aggregates. With or without a
+session, `my_vote` is the vote for the requester's IPv4 address or IPv6 /64 on
+that listing. It is `1` for an upvote, `-1` for a downvote, or `0` for no vote.
 
 ## Read safely
 

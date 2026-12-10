@@ -58,7 +58,7 @@ func publishImageFixture(t *testing.T, a *app, owner user, post int64, version, 
 	if err = a.importCandidateImage(context.Background(), c, id, owner.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	m, err := a.readMod(id, 0)
+	m, err := a.readMod(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestGalleryMigrationAndBackfillKeepProvenance(t *testing.T) {
 	if _, err := a.publishCandidate(context.Background(), failed.ID, owner.ID, nil, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	before, _ = a.readMod(before.ID, 0)
+	before, _ = a.readMod(before.ID)
 	// Old installations only retain the last successfully downloaded cover.
 	if _, err := a.db.Exec("DROP TABLE mod_images; PRAGMA user_version=7;"); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestGalleryMigrationAndBackfillKeepProvenance(t *testing.T) {
 	if err := a.backfillGallery(context.Background(), owner.ID); err == nil {
 		t.Fatal("missing image was not reported")
 	}
-	got, _ := a.readMod(before.ID, 0)
+	got, _ := a.readMod(before.ID)
 	if !reflect.DeepEqual(before, got) {
 		t.Fatal("backfill changed listing", before, got)
 	}
@@ -212,7 +212,7 @@ func TestGalleryIgnoresVideosAndUnprovenUploads(t *testing.T) {
 	if *calls != 0 {
 		t.Fatal("downloaded a video as an image")
 	}
-	m, _ := a.readMod(id, 0)
+	m, _ := a.readMod(id)
 	m.ImageURL = "https://example.org/manual.png"
 	status(t, admin.request("PUT", modPath(m), m.modInput, nil), 200)
 	result := client(a, "192.0.2.5").request("GET", modPath(m)+"/images", nil, nil)

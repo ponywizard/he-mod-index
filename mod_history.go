@@ -83,7 +83,7 @@ func (a *app) getModHistory(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, err = a.readMod(id, 0); err != nil {
+	if _, err = a.readMod(id); err != nil {
 		return err
 	}
 	list, err := readModHistory(r.Context(), a.db, id)
@@ -135,7 +135,7 @@ func (a *app) summarizeMod(ctx context.Context, c *modelClient, id, owner int64)
 		return err
 	}
 	defer tx.Rollback()
-	before, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", 0, id))
+	before, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, id))
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (a *app) saveOverview(ctx context.Context, before mod, postID int64, histor
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", 0, before.ID))
+	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, before.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(409, "Mod was removed during overview generation.")
 	}

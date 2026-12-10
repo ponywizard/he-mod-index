@@ -276,7 +276,7 @@ func (a *app) getSecurityReview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	m, err := a.readMod(id, 0)
+	m, err := a.readMod(id)
 	if err != nil {
 		return err
 	}
@@ -302,7 +302,7 @@ func (a *app) getAuditEditorial(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	m, err := a.readMod(id, 0)
+	m, err := a.readMod(id)
 	if err != nil {
 		return err
 	}
@@ -350,7 +350,7 @@ func (a *app) recheckAudit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", 0, id))
+	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(404, "Mod not found.")
 	}

@@ -154,7 +154,7 @@ func TestWizardPreservesPasswordAndRevokesOnRoleChange(t *testing.T) {
 	if tokens != 0 {
 		t.Fatal("role change did not revoke token")
 	}
-	got, err := a.readMod(m.ID, 0)
+	got, err := a.readMod(m.ID)
 	if err != nil || got.UserID != account.ID {
 		t.Fatal("role change altered mod ownership", err)
 	}

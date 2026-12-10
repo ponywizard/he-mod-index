@@ -27,7 +27,7 @@ func TestAttachedImageWinsWithoutChangingPublishedExtraction(t *testing.T) {
 	var id int64
 	var payload string
 	a.db.QueryRow("SELECT mod_id,payload FROM ingest_candidates WHERE id=?", c.ID).Scan(&id, &payload)
-	m, err := a.readMod(id, 0)
+	m, err := a.readMod(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestAttachmentBackfillAndMissingCoverProtectEditsAndRemoval(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			m, _ := a.readMod(id, 0)
+			m, _ := a.readMod(id)
 			if kind == "manual edit" {
 				m.Description = "Owner correction"
 				status(t, admin.request("PUT", modPath(m), m.modInput, nil), 200)
@@ -68,11 +68,11 @@ func TestAttachmentBackfillAndMissingCoverProtectEditsAndRemoval(t *testing.T) {
 			if kind == "removed" {
 				a.db.Exec("UPDATE mod_images SET image_url='',thumbnail_url='' WHERE candidate_id=?", c.ID)
 			}
-			before, _ := a.readMod(id, 0)
+			before, _ := a.readMod(id)
 			if err = a.backfillGallerySelection(context.Background(), owner.ID, id, true); err != nil {
 				t.Fatal(err)
 			}
-			after, _ := a.readMod(id, 0)
+			after, _ := a.readMod(id)
 			if kind == "manual edit" || kind == "removed" {
 				if fingerprint(before) != fingerprint(after) {
 					t.Fatal("overwrote an edit or removal")
@@ -114,7 +114,7 @@ func TestAttachmentImportRejectsSourceChangeDuringFetch(t *testing.T) {
 	if err = a.importCandidateImage(context.Background(), c, id, owner.ID, nil); err == nil {
 		t.Fatal("source change was ignored")
 	}
-	m, _ := a.readMod(id, 0)
+	m, _ := a.readMod(id)
 	if m.ImageURL != "" {
 		t.Fatal("changed source attached")
 	}

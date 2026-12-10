@@ -150,7 +150,7 @@ function wireSecurityReview(m) {
   disclosure.addEventListener('toggle', load);
   if (location.hash === '#security-review') {disclosure.open = true; load(); disclosure.scrollIntoView({block:'start'});}
 }
-function votes(m) {return `<div class="votes" data-mod="${m.id}"><button${session.user ? '' : ' disabled'} data-vote="1" aria-label="Upvote ${esc(m.name)}" aria-pressed="${m.my_vote === 1}">▲</button><span class="score" title="${m.upvotes} up / ${m.downvotes} down">${signed(m.rating)}</span><button${session.user ? '' : ' disabled'} data-vote="-1" aria-label="Downvote ${esc(m.name)}" aria-pressed="${m.my_vote === -1}">▼</button></div>`;}
+function votes(m) {return `<div class="votes" data-mod="${m.id}"><button data-vote="1" aria-label="Upvote ${esc(m.name)}" aria-pressed="${m.my_vote === 1}">▲</button><span class="score" title="${m.upvotes} up / ${m.downvotes} down">${signed(m.rating)}</span><button data-vote="-1" aria-label="Downvote ${esc(m.name)}" aria-pressed="${m.my_vote === -1}">▼</button></div>`;}
 function authorWithSource(m) {
   return m.author_source === 'github' ? `${m.author} (GitHub repository owner)` : m.author;
 }
@@ -651,12 +651,15 @@ document.addEventListener('click', async event => {
       fitPostPreviews();
     }
     if (button.dataset.vote) {
-      if (!session.user) {navigate(`/login?next=${encodeURIComponent(location.pathname)}`); return;}
       button.disabled = true;
       const id = button.closest('[data-mod]').dataset.mod;
       const requested = Number(button.dataset.vote), value = button.getAttribute('aria-pressed') === 'true' ? 0 : requested;
       const result = await api(`/api/mods/${id}/vote`, {method: 'PUT', body: {value}});
-      if (location.pathname === '/') {mods = mods.map(m => m.id === result.id ? result : m); indexTable();} else await render();
+      if (location.pathname === '/') {
+        const m = mods.find(m => m.id === result.id);
+        if (m) Object.assign(m, {my_vote: result.my_vote, rating: result.rating, upvotes: result.upvotes, downvotes: result.downvotes});
+        indexTable();
+      } else await render();
     }
     if (button.dataset.patchDecision) {
       button.disabled = true;
