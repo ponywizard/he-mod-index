@@ -173,7 +173,7 @@ async function screenshot(name) {
   for (const method of ['Page.enable', 'Runtime.enable', 'Log.enable']) await call(method, {}, session);
   await call('Fetch.enable', {patterns: [{urlPattern: '*'}]}, session);
   await call('Emulation.setDeviceMetricsOverride', {width: 1200, height: 850, deviceScaleFactor: 1, mobile: false}, session);
-  await call('Page.navigate', {url: 'http://he-mod-index.test/'}, session);
+  await call('Page.navigate', {url: 'https://he-mod-index.test/'}, session);
   await until("document.querySelectorAll('[data-index-mod]').length === 4 && !document.querySelector('[data-index-mod=\"1\"] .post-more').hidden");
   await until("document.querySelector('[data-index-mod=\"4\"] .thumbnail').naturalWidth === 256");
   assert.equal(await evaluate("document.querySelector('[data-index-mod=\"4\"] .thumbnail').getAttribute('src')"), '/default-mod.png');
@@ -328,7 +328,7 @@ async function screenshot(name) {
   assert.equal(await evaluate('location.pathname'), '/account');
   assert(!catalog.some(m => m.id === 5));
   fixtureUser = null;
-  await call('Page.navigate', {url: 'http://he-mod-index.test/'}, session);
+  await call('Page.navigate', {url: 'https://he-mod-index.test/'}, session);
   await until("document.querySelectorAll('[data-index-mod]').length === 4");
   assert.equal(await evaluate("document.querySelector('#nav a[href=\"/login\"]').innerText"), 'Sign in');
   assert.equal(await evaluate("document.querySelectorAll('#nav a[href=\"/register\"], #nav a[href=\"/submit\"]').length"), 0);
@@ -357,7 +357,7 @@ async function screenshot(name) {
   assert.equal(await evaluate("document.querySelector('#sign-in')"), null);
   fixtureUser = {id: 1, username: 'operator', role: 'admin'};
   catalog = [...mods, {...mods[2], id: 5, name: 'Home: Equestria Mare Care', version: '1.0'}, {...mods[2], id: 6, name: 'Mare Fair'}];
-  await call('Page.navigate', {url: 'http://he-mod-index.test/admin'}, session);
+  await call('Page.navigate', {url: 'https://he-mod-index.test/admin'}, session);
   await until("Boolean(document.querySelector('[data-import-publish]'))");
   assert.equal(await evaluate('window.unsafe'), undefined);
   await evaluate("document.querySelector('[data-patch-decision=confirmed]').click()");
@@ -392,7 +392,7 @@ async function screenshot(name) {
   assert.deepEqual(publishedImport, {action: 'publish', target_id: 1, revision: 1});
   for (const [action, selector, target] of [['history', 'history', 1], ['publish', 'publish', 0], ['reject', 'reject', 0]]) {
     pendingImport = true;
-    await call('Page.navigate', {url: 'http://he-mod-index.test/admin'}, session);
+    await call('Page.navigate', {url: 'https://he-mod-index.test/admin'}, session);
     await until("Boolean(document.querySelector('[data-import-publish]'))");
     await evaluate(`document.querySelector('[data-import-target]').value = '${target}'; document.querySelector('[data-import-target]').dispatchEvent(new Event('change', {bubbles:true})); document.querySelector('[data-import-${selector}]').click()`);
     await until("!document.querySelector('[data-import-publish]')");
@@ -453,7 +453,7 @@ async function screenshot(name) {
   // Numbered hrefs preserve full-catalog sorting/filtering and the current scroll offset.
   catalog = [...mods, ...Array.from({length: 19}, (_, n) => ({...mods[2], id: n + 5, name: `Paged mod ${String(n + 5).padStart(2, '0')}`, updated_at: timestamp + n + 5, description: 'Another catalog entry.'}))];
   await call('Emulation.setDeviceMetricsOverride', {width: 1200, height: 850, deviceScaleFactor: 1, mobile: false}, session);
-  await call('Page.navigate', {url: 'http://he-mod-index.test/'}, session);
+  await call('Page.navigate', {url: 'https://he-mod-index.test/'}, session);
   await until("document.querySelectorAll('[data-index-mod]').length === 10");
   assert.equal(await evaluate("document.querySelector('[data-index-mod]').dataset.indexMod"), '23');
   assert.equal(await evaluate("document.querySelector('[data-pagination] [aria-current=page]').textContent"), '[1]');
@@ -487,7 +487,7 @@ async function screenshot(name) {
   await evaluate('history.back()');
   await until("Boolean(document.querySelector('[data-pagination]'))");
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-index-mod]')].map(row => row.dataset.indexMod)"), pageTwo);
-  await call('Page.navigate', {url: 'http://he-mod-index.test/?page=2&sort=name&dir=asc'}, session);
+  await call('Page.navigate', {url: 'https://he-mod-index.test/?page=2&sort=name&dir=asc'}, session);
   await until("document.querySelectorAll('[data-index-mod]').length === 10");
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-index-mod]')].map(row => row.dataset.indexMod)"), pageTwo);
   await evaluate("{const input = document.querySelector('#filter'); input.value = 'unique-search-word'; input.dispatchEvent(new Event('input'));}");

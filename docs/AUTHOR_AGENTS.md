@@ -119,9 +119,11 @@ coverage limitations. All current downloads
 need fresh complete reviews for a green icon. Download checks expire after 24
 hours; changed file bytes require their own report even at the same URL.
 
-`rating`, `upvotes`, and `downvotes` are public aggregates. With or without a
-session, `my_vote` is the vote for the requester's IPv4 address or IPv6 /64 on
-that listing. It is `1` for an upvote, `-1` for a downvote, or `0` for no vote.
+`rating`, `upvotes`, and `downvotes` are public aggregates. The `my_vote` field is
+`1` for up, `-1` for down, or `0` for no vote. Signed-in and anonymous
+requests first use the current IPv4 address or IPv6 /64. If that network has
+no vote on the listing, the server looks up the one-year voting cookie issued
+when the browser votes. Reading the catalog or a listing never sets this cookie.
 
 ## Read safely
 

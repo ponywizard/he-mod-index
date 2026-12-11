@@ -37,7 +37,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 16
+const schemaVersion = 17
 
 func migrateDB(db *sql.DB) (err error) {
 	// Table rebuilds require foreign_keys to be disabled before the transaction.
@@ -208,6 +208,12 @@ func migrateDB(db *sql.DB) (err error) {
 		if _, err = tx.Exec(schemaV16); err != nil {
 			return err
 		}
+		version = 16
+	}
+	if version == 16 {
+		if _, err = tx.Exec(schemaV17); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("PRAGMA foreign_key_check")
 	if err != nil {
@@ -224,6 +230,20 @@ func migrateDB(db *sql.DB) (err error) {
 	}
 	return tx.Commit()
 }
+
+// Every original network, subsequent voting network and per-listing browser key
+// resolves to one vote. Its lifetime follows the vote, including listing merges.
+const schemaV17 = `
+CREATE TABLE IF NOT EXISTS vote_keys (
+ mod_id INTEGER NOT NULL, key_hash TEXT NOT NULL, ip_hash TEXT NOT NULL,
+ PRIMARY KEY(mod_id,key_hash),
+ FOREIGN KEY(mod_id,ip_hash) REFERENCES votes(mod_id,ip_hash) ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS mod_redirects_target ON mod_redirects(mod_id,old_id);
+CREATE INDEX IF NOT EXISTS vote_keys_parent ON vote_keys(mod_id,ip_hash);
+INSERT OR IGNORE INTO vote_keys(mod_id,key_hash,ip_hash) SELECT mod_id,ip_hash,ip_hash FROM votes;
+PRAGMA user_version=17;
+`
 
 // The network owns the vote. Optional account attribution supports admin cleanup.
 const schemaV16 = `

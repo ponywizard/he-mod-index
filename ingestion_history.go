@@ -32,7 +32,7 @@ func (a *app) acceptCandidateHistory(ctx context.Context, id, target, revision i
 	if err = in.validate(0); err != nil {
 		return err
 	}
-	m, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", nil, target))
+	m, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", target))
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(404, "Mod not found.")
 	}

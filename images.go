@@ -243,7 +243,7 @@ func (a *app) replaceImage(w http.ResponseWriter, r *http.Request, i identity, m
 	}
 	saved = true
 	a.removeImage(m.ImageURL, m.ID)
-	result, err := a.readModForIP(m.ID, a.voteIPHash(r))
+	result, err := a.readModForVoter(m.ID, a.voteViewer(r))
 	if err != nil {
 		return err
 	}

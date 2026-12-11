@@ -26,7 +26,7 @@ func (a *app) auditListingContext(ctx context.Context, id int64) (auditContext, 
 		return result, err
 	}
 	defer tx.Rollback()
-	m, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", nil, id))
+	m, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", id))
 	if err != nil {
 		return result, err
 	}

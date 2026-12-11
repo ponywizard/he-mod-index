@@ -91,7 +91,7 @@ func (in *modInput) validate(id int64) error {
 // applies to its own submissions, while imports use the public release credit.
 const hideListingCredit = `u.anonymous=1 AND (u.role<>'admin' OR unclaimed.mod_id IS NULL)`
 
-const modSelect = `SELECT m.id,m.user_id,(unclaimed.mod_id IS NOT NULL),
+const modSelectStart = `SELECT m.id,m.user_id,(unclaimed.mod_id IS NOT NULL),
  CASE WHEN ` + hideListingCredit + ` THEN 'Anonymous'
       WHEN s.mod_id IS NOT NULL THEN COALESCE(NULLIF(s.author,''),'Anonymous') ELSE u.username END,
  m.name,m.version,m.game_version,m.download_url,m.downloads_json,m.repository_url,m.short_description,m.description,m.image_url,m.thumbnail_url,m.crop_x,m.crop_y,m.crop_size,m.created_at,m.updated_at,m.revision,
@@ -100,7 +100,14 @@ const modSelect = `SELECT m.id,m.user_id,(unclaimed.mod_id IS NOT NULL),
  COALESCE((SELECT SUM(value) FROM votes WHERE mod_id=m.id),0),
  (SELECT COUNT(*) FROM votes WHERE mod_id=m.id AND value=1),
  (SELECT COUNT(*) FROM votes WHERE mod_id=m.id AND value=-1),
- COALESCE((SELECT value FROM votes WHERE mod_id=m.id AND ip_hash=?),0),
+ `
+
+// Internal listing reads do not project a visitor's vote.
+const modSelect = modSelectStart + "0" + modSelectEnd
+const voterModSelect = modSelectStart + `COALESCE((SELECT value FROM votes WHERE mod_id=m.id
+ AND ip_hash=COALESCE(` + networkVote + "," + browserVote + `)),0)` + modSelectEnd
+
+const modSelectEnd = `,
  COALESCE(s.source_url,''),(` + hideListingCredit + `),
  CASE WHEN ` + hideListingCredit + ` THEN '' ELSE COALESCE((
    SELECT min(f.manifest->>'author')
@@ -127,16 +134,12 @@ func scanMod(s scanner) (mod, error) {
 	}
 	return m, err
 }
-func (a *app) voteIPHash(r *http.Request) string {
-	return a.keyed("ip:" + a.clientIP(r))
-}
-
 func (a *app) readMod(id int64) (mod, error) {
-	return a.readModForIP(id, "")
+	return a.readModForVoter(id, voteViewer{})
 }
 
-func (a *app) readModForIP(id int64, voteIPHash string) (mod, error) {
-	m, err := scanMod(a.db.QueryRow(modSelect+" WHERE m.id=?", voteIPHash, id))
+func (a *app) readModForVoter(id int64, v voteViewer) (mod, error) {
+	m, err := scanMod(a.db.QueryRow(voterModSelect+" WHERE m.id=?3", v.ip, v.cookie, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, problem(404, "Mod not found.")
 	}
@@ -147,7 +150,8 @@ func (a *app) listMods(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rows, err := a.db.Query(modSelect+" ORDER BY m.updated_at DESC,m.id DESC", a.voteIPHash(r))
+	v := a.voteViewer(r)
+	rows, err := a.db.Query(voterModSelect+" ORDER BY m.updated_at DESC,m.id DESC", v.ip, v.cookie)
 	if err != nil {
 		return err
 	}
@@ -179,7 +183,7 @@ func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	m, err := a.readModForIP(id, a.voteIPHash(r))
+	m, err := a.readModForVoter(id, a.voteViewer(r))
 	if err != nil {
 		return err
 	}
@@ -214,7 +218,7 @@ func (a *app) claimMod(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, id))
+	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(404, "Mod not found.")
 	}
@@ -297,7 +301,7 @@ func (a *app) createMod(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	media.ImageURL = ""
-	m, err := a.readModForIP(id, a.voteIPHash(r))
+	m, err := a.readModForVoter(id, a.voteViewer(r))
 	if err != nil {
 		return err
 	}
@@ -312,7 +316,7 @@ func (a *app) ownedMod(r *http.Request) (identity, mod, error) {
 	if err != nil {
 		return i, mod{}, err
 	}
-	m, err := a.readModForIP(id, a.voteIPHash(r))
+	m, err := a.readModForVoter(id, a.voteViewer(r))
 	if err != nil {
 		return i, m, err
 	}
@@ -360,7 +364,7 @@ func (a *app) updateMod(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, old.ID))
+	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", old.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem(409, "Mod changed. Reload and try again.")
 	}
@@ -407,7 +411,7 @@ func (a *app) updateMod(w http.ResponseWriter, r *http.Request) error {
 		a.removeImage(old.ImageURL, old.ID)
 	}
 	media.ImageURL = ""
-	m, err := a.readModForIP(old.ID, a.voteIPHash(r))
+	m, err := a.readModForVoter(old.ID, a.voteViewer(r))
 	if err != nil {
 		return err
 	}
@@ -441,66 +445,6 @@ func (a *app) deleteMod(w http.ResponseWriter, r *http.Request) error {
 		a.removeImage(path, m.ID)
 	}
 	return writeJSON(w, 200, map[string]bool{"ok": true})
-}
-func (a *app) vote(w http.ResponseWriter, r *http.Request) error {
-	i, err := a.checkCredentials(r, true)
-	if err != nil {
-		return err
-	}
-	id, err := idParam(r)
-	if err != nil {
-		return err
-	}
-	if err = a.limit("vote:"+a.keyed(a.clientIP(r)), 120, time.Hour); err != nil {
-		return err
-	}
-	var in struct {
-		Value *int `json:"value"`
-	}
-	if err = decode(w, r, &in); err != nil {
-		return err
-	}
-	if in.Value == nil || *in.Value < -1 || *in.Value > 1 {
-		return problem(400, "Vote must be -1, 0, or 1.")
-	}
-	var tx *sql.Tx
-	var userID *int64
-	if i.User == nil {
-		tx, err = a.db.Begin()
-	} else {
-		userID = &i.User.ID
-		tx, err = a.beginWrite(i)
-	}
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var exists int
-	if err = tx.QueryRow("SELECT 1 FROM mods WHERE id=?", id).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-		return problem(404, "Mod not found.")
-	}
-	if err != nil {
-		return err
-	}
-	ipHash := a.voteIPHash(r)
-	if *in.Value == 0 {
-		_, err = tx.Exec("DELETE FROM votes WHERE mod_id=? AND ip_hash=?", id, ipHash)
-	} else {
-		_, err = tx.Exec(`INSERT INTO votes(mod_id,ip_hash,value,user_id) VALUES(?,?,?,?)
-			ON CONFLICT(mod_id,ip_hash) DO UPDATE SET value=excluded.value,user_id=excluded.user_id
-			WHERE votes.value<>excluded.value`, id, ipHash, *in.Value, userID)
-	}
-	if err != nil {
-		return err
-	}
-	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", ipHash, id))
-	if err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	return writeJSON(w, 200, m)
 }
 func (a *app) approve(w http.ResponseWriter, r *http.Request) error {
 	i, err := a.require(r, true)
@@ -545,7 +489,7 @@ func (a *app) approve(w http.ResponseWriter, r *http.Request) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	m, err := a.readModForIP(id, a.voteIPHash(r))
+	m, err := a.readModForVoter(id, a.voteViewer(r))
 	if err != nil {
 		return err
 	}

@@ -34,9 +34,9 @@ func testApp(t *testing.T) *app {
 }
 
 type testClient struct {
-	a               *app
-	cookie          *http.Cookie
-	csrf, ip, token string
+	a                  *app
+	cookie, voteCookie *http.Cookie
+	csrf, ip, token    string
 }
 
 func client(a *app, ip string) *testClient { return &testClient{a: a, ip: ip} }
@@ -57,6 +57,9 @@ func (c *testClient) request(method, path string, body any, headers map[string]s
 		r.AddCookie(c.cookie)
 		r.Header.Set("X-CSRF-Token", c.csrf)
 	}
+	if c.voteCookie != nil && strings.HasPrefix(path, "/api/mods") {
+		r.AddCookie(c.voteCookie)
+	}
 	if c.token != "" {
 		r.Header.Set("Authorization", "Bearer "+c.token)
 	}
@@ -66,6 +69,9 @@ func (c *testClient) request(method, path string, body any, headers map[string]s
 	w := httptest.NewRecorder()
 	c.a.routes().ServeHTTP(w, r)
 	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == voteCookieName {
+			c.voteCookie = cookie
+		}
 		if cookie.Name == "he_session" {
 			c.cookie = cookie
 			c.csrf = c.a.keyed("csrf:" + cookie.Value)
@@ -261,7 +267,7 @@ func TestVotesAndDeletionCascades(t *testing.T) {
 	voter.ip = "192.0.2.13"
 	put(voter, 1, 1)
 	voter.ip = "192.0.2.14"
-	put(voter, 1, 2)
+	put(voter, 1, 1)
 	status(t, guest.request("PUT", modPath(m)+"/vote", map[string]int{"value": -1}, map[string]string{"Origin": "https://foreign.example"}), 403)
 	status(t, guest.request("PUT", modPath(m)+"/vote", map[string]int{"value": -1}, map[string]string{"Sec-Fetch-Site": "cross-site"}), 403)
 	status(t, voter.request("PUT", modPath(m)+"/vote", map[string]int{"value": -1}, map[string]string{"X-CSRF-Token": ""}), 403)

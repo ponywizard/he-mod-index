@@ -32,7 +32,7 @@ type rssGUID struct {
 }
 
 func (a *app) feed(w http.ResponseWriter, r *http.Request) error {
-	rows, err := a.db.QueryContext(r.Context(), modSelect+" ORDER BY m.updated_at DESC,m.id DESC LIMIT 100", nil)
+	rows, err := a.db.QueryContext(r.Context(), modSelect+" ORDER BY m.updated_at DESC,m.id DESC LIMIT 100")
 	if err != nil {
 		return err
 	}

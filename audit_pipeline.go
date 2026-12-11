@@ -331,7 +331,7 @@ func (a *app) applyAuditMetadata(ctx context.Context, j auditJob, r auditReport)
 		return err
 	}
 	defer tx.Rollback()
-	m, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", nil, j.ModID))
+	m, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", j.ModID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

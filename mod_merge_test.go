@@ -71,6 +71,11 @@ func TestMergePublishedListings(t *testing.T) {
 	if err != nil || fingerprint(after) != fingerprint(keep) || after.UserID != keep.UserID || after.Revision != keep.Revision || after.Approval != "current" || after.Rating != 2 || after.CreatedAt != first.Source.Time || after.UpdatedAt != last.Source.Time {
 		t.Fatal(after, err)
 	}
+	traveler := client(a, "192.0.2.99")
+	traveler.voteCookie = admin.voteCookie
+	if got := readJSON[mod](t, traveler.request("GET", modPath(keep), nil, nil)); got.MyVote != 1 || got.Rating != 2 {
+		t.Fatal("moved vote lost its browser binding", got)
+	}
 	history, err := readModHistory(context.Background(), a.db, id)
 	if err != nil || len(history) != 2 || history[0].PostID != first.PostID || history[1].PostID != last.PostID {
 		t.Fatal(history, err)

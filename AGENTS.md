@@ -8,6 +8,8 @@
 - Maintain ownership and token-scope checks on every write. Never trust forwarded
   client IPs except through configured proxy CIDRs. Keep browser CSRF protection.
 - Voting is public, with one vote per mod and hashed client IP (IPv6 /64).
+  A one-year first-party voting cookie remembers votes across network changes.
+  Keep its stored hash listing-specific and give the current network precedence.
   Keep signed-in vote attribution for account deletion. Foreign-key cascades
   must remove a deleted user's mods and attributed votes atomically.
 - Approval belongs to a release revision. A new version or change to the set of

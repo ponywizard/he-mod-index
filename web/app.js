@@ -660,7 +660,9 @@ document.addEventListener('click', async event => {
       button.disabled = true;
       const id = button.closest('[data-mod]').dataset.mod;
       const requested = Number(button.dataset.vote), value = button.getAttribute('aria-pressed') === 'true' ? 0 : requested;
-      const result = await api(`/api/mods/${id}/vote`, {method: 'PUT', body: {value}});
+      const submitVote = () => api(`/api/mods/${id}/vote`, {method: 'PUT', body: {value}});
+      // Let the first response set the browser's cookie before another tab votes.
+      const result = navigator.locks ? await navigator.locks.request('he-vote', submitVote) : await submitVote();
       if (location.pathname === '/') {
         const m = mods.find(m => m.id === result.id);
         if (m) Object.assign(m, {my_vote: result.my_vote, rating: result.rating, upvotes: result.upvotes, downvotes: result.downvotes});

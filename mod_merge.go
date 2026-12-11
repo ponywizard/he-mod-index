@@ -37,7 +37,7 @@ func readModMerge(tx *sql.Tx, r *http.Request) (modMergePreview, error) {
 	}
 	var snapshots []any
 	for _, id := range []int64{keep, duplicate} {
-		m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, id))
+		m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return p, problem(404, "Listing no longer exists. Reload the listings.")
 		}
@@ -136,7 +136,9 @@ func (a *app) mergeMods(w http.ResponseWriter, r *http.Request) error {
 		"INSERT INTO mod_redirects(old_id,mod_id) VALUES(?2,?1)",
 		"UPDATE ingest_candidates SET mod_id=?1 WHERE mod_id=?2",
 		// Conflicting network votes on the survivor take precedence.
-		"UPDATE OR IGNORE votes SET mod_id=?1 WHERE mod_id=?2",
+		`UPDATE votes SET mod_id=?1 WHERE mod_id=?2 AND NOT EXISTS (
+			SELECT 1 FROM vote_keys src JOIN vote_keys dst ON dst.mod_id=?1 AND dst.key_hash=src.key_hash
+			WHERE src.mod_id=?2 AND src.ip_hash=votes.ip_hash)`,
 	} {
 		if _, err = tx.Exec(query, keep, old); err != nil {
 			return err

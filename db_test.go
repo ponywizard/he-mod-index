@@ -49,7 +49,7 @@ func TestVersionFiveMigrationPreservesDataAndCascades(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := a.readModForIP(13, "ip-hash")
+	m, err := a.readModForVoter(13, voteViewer{ip: "ip-hash"})
 	if err != nil || m.UserID != 7 || m.Author != "Anonymous" || m.ApprovedBy != "reviewer" || m.Approval != "current" || m.Revision != 3 || m.Rating != 1 || m.MyVote != 1 || len(m.Downloads) != 1 {
 		t.Fatalf("migration lost listing data: %+v, %v", m, err)
 	}
@@ -66,7 +66,7 @@ func TestVersionFiveMigrationPreservesDataAndCascades(t *testing.T) {
 	if err = migrateDB(db); err != nil {
 		t.Fatal(err)
 	}
-	next, err := a.readModForIP(13, "ip-hash")
+	next, err := a.readModForVoter(13, voteViewer{ip: "ip-hash"})
 	if err != nil || !reflect.DeepEqual(m, next) {
 		t.Fatal("repeat migration changed listing", next, err)
 	}

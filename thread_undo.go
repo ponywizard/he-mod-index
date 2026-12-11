@@ -51,7 +51,7 @@ func (a *app) undoThreadUpdate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, id))
+	m, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", id))
 	if err == sql.ErrNoRows {
 		return problem(404, "Mod not found.")
 	}

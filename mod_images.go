@@ -170,7 +170,7 @@ func (a *app) retainCandidateImage(ctx context.Context, c importCandidate, modID
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", nil, modID))
+	current, err := scanMod(tx.QueryRow(modSelect+" WHERE m.id=?", modID))
 	if err != nil {
 		return err
 	}
@@ -313,7 +313,7 @@ func (a *app) fillMissingGalleryCover(ctx context.Context, candidateID, modID, o
 		return err
 	}
 	defer tx.Rollback()
-	current, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", nil, modID))
+	current, err := scanMod(tx.QueryRowContext(ctx, modSelect+" WHERE m.id=?", modID))
 	if err != nil {
 		return err
 	}
