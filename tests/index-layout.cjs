@@ -69,6 +69,7 @@ const manualPair = {patch: mods[0], base: mods[2], state: 'unlinked', manual: tr
 let publishedImport = null;
 let updateSetting = {enabled: false, has_source: true, paused: false, reason: 'Thread updates require manual review.', etag: 'initial-setting', undo_version: '1.1'};
 let savedUpdateSetting = null, undoRequest = null;
+let authorChange;
 const importFixture = {id: 10, reason: 'Confirm the matching listing.', source: {id: 2, author: "Anonymous", image: "https://example.org/source.png", time: timestamp - 1000, url: 'https://desuarchive.org/mlp/thread/1/#2', text: '<img src=x onerror="window.unsafe=true"> Source post'}, entry: {name: 'Imported mod', version: '2.0', short_description: 'A discovered mod.', description: 'Install the package.', downloads: [{filename: 'mod.pck', url: 'https://example.org/mod.pck'}]}};
 async function evaluate(expression) {
   const result = await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}, session);
@@ -145,6 +146,11 @@ async function screenshot(name) {
       }
     }
     else if (url.pathname === '/api/admin/import-errors') body = Buffer.from('[]');
+    else if (url.pathname === '/api/admin/mods/1/author' && request.request.method === 'PUT') {
+      authorChange = JSON.parse(request.request.postData);
+      Object.assign(mods[0], authorChange.reset ? {author: 'ponywizard', author_source: 'github'} : {author: authorChange.author, author_source: 'admin'});
+      body = Buffer.from('{"ok":true}');
+    }
     else if (url.pathname === '/api/admin/mods/1/thread-updates/undo' && request.request.method === 'POST') {
       undoRequest = JSON.parse(request.request.postData);
       delete updateSetting.undo_version;
@@ -165,7 +171,12 @@ async function screenshot(name) {
     else if (/^\/api\/mods\/\d+\/images$/.test(url.pathname)) body = Buffer.from(JSON.stringify(url.pathname.includes('/1/') ? gallery : url.pathname.includes('/3/') ? [gallery[0]] : []));
     else if (/^\/api\/mods\/\d+\/history$/.test(url.pathname)) body = Buffer.from(JSON.stringify([{version: '1.0', posted_at: timestamp, source_url: 'https://desuarchive.org/mlp/thread/1/#2', source: importFixture.source, short_description: 'Original release', description: '<img src=x onerror="window.unsafe=true"> Historical notes', downloads: mods[0].downloads}]));
     else if (url.pathname === '/api/mods') body = Buffer.from(JSON.stringify(catalog));
-    else if (/^\/api\/mods\/\d+$/.test(url.pathname)) body = Buffer.from(JSON.stringify(catalog.find(m => m.id === Number(url.pathname.split('/').pop()))));
+    else if (/^\/api\/mods\/\d+$/.test(url.pathname)) {
+      const m = catalog.find(m => m.id === Number(url.pathname.split('/').pop()));
+      const override = m.author_source === 'admin' ? m.author : '';
+      const author_edit = fixtureUser?.role === 'admin' ? {override, hidden: false, unclaimed: true, etag: override ? 'manual' : 'automatic'} : undefined;
+      body = Buffer.from(JSON.stringify({...m, author_edit}));
+    }
     else if (/^\/api\/source-posts\/\d+\/image$/.test(url.pathname) || /^\/uploads\//.test(url.pathname)) {body = image; type = 'image/png';}
     else {body = Buffer.alloc(0); status = url.pathname === '/favicon.ico' ? 204 : 404;}
     call('Fetch.fulfillRequest', {requestId: request.requestId, responseCode: status, responseHeaders: [{name: 'Content-Type', value: type}, {name: 'Content-Security-Policy', value: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}], body: body.toString('base64')}, message.sessionId).catch(error => {if (!closing) errors.push(error.message);});
@@ -413,6 +424,15 @@ async function screenshot(name) {
   await evaluate("document.querySelector('#undo-thread-update button').click()");
   await until("document.querySelector('#thread-updates-form') && !document.querySelector('#undo-thread-update')");
   assert.deepEqual(undoRequest, {etag: 'saved-setting'});
+  await evaluate("document.querySelector('[aria-controls=author-form]').click()");
+  assert.equal(await evaluate("document.querySelector('#field-author').value"), 'ponywizard');
+  assert(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), 'Author editor overflows on mobile');
+  await evaluate("document.querySelector('#field-author').value = 'Mane & Co'; document.querySelector('#author-form button').click()");
+  await until("document.querySelector('.detail-meta')?.textContent.startsWith('Mane & Co · Added')");
+  assert.deepEqual(authorChange, {author: 'Mane & Co', etag: 'automatic'});
+  await evaluate("document.querySelector('[aria-controls=author-form]').click(); document.querySelector('#author-form [name=automatic]').click()");
+  await until("document.querySelector('.detail-meta')?.textContent.startsWith('ponywizard (GitHub repository owner)')");
+  assert.deepEqual(authorChange, {reset: true, etag: 'manual'});
   showManifestMatch = false;
   await evaluate("document.querySelector('a[href*=patch-dependencies]').click()");
   await until("document.querySelector('#patch-picker [name=patch]')?.value === '1'");
@@ -448,7 +468,7 @@ async function screenshot(name) {
   fixtureUser = {...fixtureUser, role: 'user'};
   await evaluate("refreshSession().then(() => render())");
   await until("Boolean(document.querySelector('.detail-header')) && !document.querySelector('[data-thread-updates]')");
-  assert.equal(await evaluate("document.querySelector('a[href*=merge-listings], a[href*=patch-dependencies]')"), null);
+  assert.equal(await evaluate("document.querySelector('a[href*=merge-listings], a[href*=patch-dependencies], #author-form')"), null);
   fixtureUser = {...fixtureUser, role: 'admin'};
   // Numbered hrefs preserve full-catalog sorting/filtering and the current scroll offset.
   catalog = [...mods, ...Array.from({length: 19}, (_, n) => ({...mods[2], id: n + 5, name: `Paged mod ${String(n + 5).padStart(2, '0')}`, updated_at: timestamp + n + 5, description: 'Another catalog entry.'}))];

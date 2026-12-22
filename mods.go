@@ -47,6 +47,8 @@ type mod struct {
 	CanClaim       bool               `json:"can_claim,omitempty"`
 
 	unclaimedImport bool
+	authorHidden    bool
+	authorOverride  string
 }
 
 func validURL(s string) bool {
@@ -108,8 +110,8 @@ const voterModSelect = modSelectStart + `COALESCE((SELECT value FROM votes WHERE
  AND ip_hash=COALESCE(` + networkVote + "," + browserVote + `)),0)` + modSelectEnd
 
 const modSelectEnd = `,
- COALESCE(s.source_url,''),(` + hideListingCredit + `),
- CASE WHEN ` + hideListingCredit + ` THEN '' ELSE COALESCE((
+ COALESCE(s.source_url,''),(` + hideListingCredit + `),COALESCE(credit.author,''),
+ CASE WHEN (` + hideListingCredit + `) OR credit.mod_id IS NOT NULL THEN '' ELSE COALESCE((
    SELECT min(f.manifest->>'author')
    FROM audit_jobs j JOIN audit_patch_manifests f ON f.job_id=j.id AND f.sha256=j.sha256
    WHERE j.mod_id=m.id AND j.revision=m.revision
@@ -117,6 +119,7 @@ const modSelectEnd = `,
    HAVING count(DISTINCT f.manifest->>'author')=1
  ),'') END
  FROM mods m JOIN users u ON u.id=m.user_id LEFT JOIN users reviewer ON reviewer.id=m.approved_by
+ LEFT JOIN mod_author_overrides credit ON credit.mod_id=m.id
  LEFT JOIN mod_sources s ON s.mod_id=m.id LEFT JOIN unclaimed_imports unclaimed ON unclaimed.mod_id=m.id `
 
 type scanner interface{ Scan(...any) error }
@@ -124,12 +127,11 @@ type scanner interface{ Scan(...any) error }
 func scanMod(s scanner) (mod, error) {
 	var m mod
 	var downloads, manifestAuthor string
-	var hidden bool
-	err := s.Scan(&m.ID, &m.UserID, &m.unclaimedImport, &m.Author, &m.Name, &m.Version, &m.GameVersion, &m.DownloadURL, &downloads, &m.RepositoryURL, &m.ShortDescription, &m.Description, &m.ImageURL, &m.ThumbnailURL, &m.ImageCrop.X, &m.ImageCrop.Y, &m.ImageCrop.Size, &m.CreatedAt, &m.UpdatedAt, &m.Revision, &m.Approval, &m.ApprovedBy, &m.ApprovedAt, &m.Rating, &m.Upvotes, &m.Downvotes, &m.MyVote, &m.SourceURL, &hidden, &manifestAuthor)
+	err := s.Scan(&m.ID, &m.UserID, &m.unclaimedImport, &m.Author, &m.Name, &m.Version, &m.GameVersion, &m.DownloadURL, &downloads, &m.RepositoryURL, &m.ShortDescription, &m.Description, &m.ImageURL, &m.ThumbnailURL, &m.ImageCrop.X, &m.ImageCrop.Y, &m.ImageCrop.Size, &m.CreatedAt, &m.UpdatedAt, &m.Revision, &m.Approval, &m.ApprovedBy, &m.ApprovedAt, &m.Rating, &m.Upvotes, &m.Downvotes, &m.MyVote, &m.SourceURL, &m.authorHidden, &m.authorOverride, &manifestAuthor)
 	if err == nil {
 		err = json.Unmarshal([]byte(downloads), &m.Downloads)
 	}
-	if err == nil && !hidden {
+	if err == nil && !m.authorHidden {
 		m.setCreatorCredit(manifestAuthor)
 	}
 	return m, err
@@ -195,6 +197,12 @@ func (a *app) getMod(w http.ResponseWriter, r *http.Request) error {
 	list[0].PatchLinks, err = a.confirmedPatchLinks(r.Context(), id)
 	if err != nil {
 		return err
+	}
+	if i.User != nil && i.User.Role == "admin" && !i.Bearer {
+		return writeJSON(w, 200, struct {
+			mod
+			AuthorEdit authorEdit `json:"author_edit"`
+		}{list[0], m.authorEdit()})
 	}
 	return writeJSON(w, 200, list[0])
 }

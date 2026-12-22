@@ -170,7 +170,7 @@ function wireForm(id, handler) {
     event.preventDefault(); notice('');
     const form = event.currentTarget, button = event.submitter;
     if (button) button.disabled = true;
-    try {await handler(form);} catch (error) {notice(error.message);} finally {if (button) button.disabled = false;}
+    try {await handler(form, button);} catch (error) {notice(error.message);} finally {if (button) button.disabled = false;}
   });
 }
 function indexURL(page) {
@@ -406,7 +406,34 @@ async function detailPage(id, current) {
     view.querySelector('.actions').insertAdjacentHTML('beforeend', `<a href="/admin?keep=${m.id}#merge-listings" data-nav>Merge listings</a><a href="/admin?patch=${m.id}#patch-dependencies" data-nav>Add patch dependency</a>`);
     view.querySelector('.detail-meta').insertAdjacentHTML('afterend', '<div data-thread-updates></div>');
     wireThreadUpdates(m.id, updates);
+    wireAuthorEdit(m);
   }
+}
+function wireAuthorEdit(m) {
+  const state = m.author_edit, meta = view.querySelector('.detail-meta');
+  const hint = state.hidden ? 'The owner’s privacy setting keeps this credit anonymous.'
+    : state.unclaimed ? 'A matching username can claim this import. Verify the name before saving.'
+    : 'This changes the public credit only. Ownership stays the same.';
+  meta.insertAdjacentHTML('beforeend', ' · <button type="button" class="link-button" aria-expanded="false" aria-controls="author-form">Edit author</button>');
+  meta.insertAdjacentHTML('afterend', `<form id="author-form" class="narrow" hidden>
+    ${field('Author name', 'author', state.override || (state.hidden ? '' : m.author), {required: true, max: 100, autocomplete: 'off', hint})}
+    <div class="toolbar"><button type="submit">Save author</button>
+    ${state.override ? '<button type="submit" name="automatic" formnovalidate>Use automatic credit</button>' : ''}</div>
+  </form>`);
+  const toggle = meta.querySelector('button'), form = view.querySelector('#author-form');
+  toggle.addEventListener('click', () => {
+    form.hidden = !form.hidden;
+    toggle.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden) form.elements.author.select();
+  });
+  wireForm('#author-form', async (form, button) => {
+    const reset = button?.name === 'automatic';
+    const change = reset ? {reset: true} : {author: form.elements.author.value};
+    await api(`/api/admin/mods/${m.id}/author`, {method: 'PUT', body: {...change, etag: state.etag}});
+    if (!form.isConnected) return;
+    await render();
+    notice(reset ? 'Automatic author credit restored.' : 'Author saved.', true);
+  });
 }
 function wireThreadUpdates(id, state) {
   const panel = view.querySelector('[data-thread-updates]');

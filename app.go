@@ -129,6 +129,7 @@ func (a *app) routes() http.Handler {
 	m.HandleFunc("POST /api/mods/{id}/image/crop", a.handle(a.recropImage))
 	m.HandleFunc("POST /api/images/preview", a.handle(a.previewImage))
 	m.HandleFunc("GET /api/admin/users", a.handle(a.listUsers))
+	m.HandleFunc("PUT /api/admin/mods/{id}/author", a.handle(a.updateModAuthor))
 	m.HandleFunc("GET /api/admin/mods/{id}/merge/{duplicate}", a.handle(a.previewModMerge))
 	m.HandleFunc("POST /api/admin/mods/{id}/merge/{duplicate}", a.handle(a.mergeMods))
 	m.HandleFunc("GET /api/admin/patch-links", a.handle(a.getPatchSuggestions))

@@ -3,8 +3,87 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 )
+
+func getAuthorEdit(t *testing.T, admin *testClient, m mod) authorEdit {
+	t.Helper()
+	w := admin.request("GET", modPath(m), nil, nil)
+	status(t, w, 200)
+	state := readJSON[struct {
+		Edit authorEdit `json:"author_edit"`
+	}](t, w).Edit
+	if state.ETag == "" {
+		t.Fatal("missing admin author settings")
+	}
+	return state
+}
+
+func TestAdminAuthorOverride(t *testing.T) {
+	a := testApp(t)
+	admin, owner := client(a, "192.0.2.1"), client(a, "192.0.2.2")
+	admin.provision(t, "operator", "admin")
+	owner.register(t, "modmaker")
+	m := owner.addMod(t, "First mod")
+	other := owner.addMod(t, "Second mod")
+	if _, err := a.db.Exec("DROP TABLE mod_author_overrides; PRAGMA user_version=17"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDB(a.db); err != nil {
+		t.Fatal(err)
+	}
+	reviewer, guest := client(a, "192.0.2.3"), client(a, "192.0.2.4")
+	reviewer.provision(t, "reviewer", "reviewer")
+	token := client(a, "192.0.2.5")
+	token.token = readJSON[struct{ Token string }](t, admin.request("POST", "/api/tokens", map[string]string{"name": "test"}, nil)).Token
+	path := fmt.Sprintf("/api/admin/mods/%d/author", m.ID)
+	etag := getAuthorEdit(t, admin, m).ETag
+	body := map[string]any{"author": "  New Credit  ", "etag": etag}
+	status(t, guest.request("PUT", path, body, nil), 401)
+	for _, c := range []*testClient{owner, reviewer, token} {
+		status(t, c.request("PUT", path, body, nil), 403)
+	}
+	status(t, admin.request("PUT", path, body, map[string]string{"X-CSRF-Token": ""}), 403)
+	status(t, admin.request("PUT", "/api/admin/mods/999/author", body, nil), 404)
+	for _, bad := range []map[string]any{
+		{}, {"author": nil}, {"author": " "}, {"author": "a\nb"}, {"author": strings.Repeat("é", 51)},
+		{"author": "user", "reset": true}, {"author": "user", "user_id": 42},
+	} {
+		bad["etag"] = etag
+		status(t, admin.request("PUT", path, bad, nil), 400)
+	}
+	status(t, admin.request("PUT", path, body, nil), 200)
+	status(t, admin.request("PUT", path, map[string]any{"reset": true, "etag": etag}, nil), 409)
+	if got := readJSON[mod](t, guest.request("GET", modPath(other), nil, nil)); got.Author != "modmaker" {
+		t.Fatal("author correction changed another listing", got)
+	}
+	m.Version = "2.0"
+	w := owner.request("PUT", modPath(m), m.modInput, nil)
+	status(t, w, 200)
+	if got := readJSON[mod](t, w); got.Author != "New Credit" || got.AuthorSource != "admin" {
+		t.Fatal("new release lost author credit", got)
+	}
+	status(t, owner.request("PUT", "/api/settings", map[string]bool{"anonymous": true}, nil), 200)
+	for _, c := range []*testClient{guest, owner, token} {
+		for _, url := range []string{modPath(m), "/api/mods"} {
+			w := c.request("GET", url, nil, nil)
+			status(t, w, 200)
+			if s := w.Body.String(); strings.Contains(s, "New Credit") || strings.Contains(s, "author_edit") || !strings.Contains(s, `"author":"Anonymous"`) {
+				t.Fatal("incorrect anonymous projection", s)
+			}
+		}
+	}
+	if state := getAuthorEdit(t, admin, m); !state.Hidden || state.Override != "New Credit" || state.Unclaimed {
+		t.Fatal("wrong settings for private credit", state)
+	}
+	status(t, owner.request("DELETE", modPath(m), nil, nil), 200)
+	var count int
+	if err := a.db.QueryRow("SELECT count(*) FROM mod_author_overrides").Scan(&count); err != nil || count != 0 {
+		t.Fatal("orphaned author override", count, err)
+	}
+}
 
 func TestGitHubRepositoryOwner(t *testing.T) {
 	for raw, want := range map[string]string{
@@ -96,6 +175,25 @@ func TestCreatorCreditFromCurrentDownload(t *testing.T) {
 	if got.Approval != "current" || got.Revision != m.Revision || got.UpdatedAt != m.UpdatedAt || got.SourceURL != m.SourceURL || ledgerTotal(t, a) != 0 {
 		t.Fatal("creator credit changed the listing, approval, or budget", got)
 	}
+	path := fmt.Sprintf("/api/admin/mods/%d/author", m.ID)
+	editor := getAuthorEdit(t, admin, m)
+	if !editor.Unclaimed || editor.Hidden {
+		t.Fatal("wrong import settings", editor)
+	}
+	creator := client(a, "192.0.2.4")
+	creator.register(t, "corrected")
+	status(t, admin.request("PUT", path, map[string]string{"author": "Corrected", "etag": editor.ETag}, nil), 200)
+	corrected := checkCredit("Corrected", "admin")
+	if corrected.Approval != "current" || corrected.Revision != got.Revision || corrected.CreatedAt != got.CreatedAt ||
+		corrected.UpdatedAt != got.UpdatedAt || corrected.SourceURL != got.SourceURL || fingerprint(corrected) != fingerprint(got) {
+		t.Fatal("author correction changed the release", corrected)
+	}
+	if !readJSON[mod](t, creator.request("GET", modPath(m), nil, nil)).CanClaim {
+		t.Fatal("corrected credit did not update claim eligibility")
+	}
+	status(t, admin.request("PUT", path, map[string]any{"reset": true, "etag": getAuthorEdit(t, admin, m).ETag}, nil), 200)
+	checkCredit("Mane Studio", "manifest")
+	status(t, creator.request("POST", modPath(m)+"/claim", nil, nil), 403)
 	inspect(m.Downloads[1], `{"id":"fishing","version":"1.0","author":"Also Studio"}`)
 	checkCredit("example", "github")
 	inspect(m.Downloads[1], `{"id":"fishing","version":"1.0"}`)

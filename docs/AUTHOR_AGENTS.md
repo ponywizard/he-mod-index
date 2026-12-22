@@ -92,12 +92,14 @@ icon. Detail pages have no placeholder and show only retained thread images.
 Screenshots and square thumbnails are served locally.
 
 `author` and `approved_by` are public display labels, which may be `Anonymous`.
-The optional `author_source` is `manifest` for an inspected current download's
-`mod.json` credit or `github` for a GitHub repository owner inferred from the
-listing's URLs on an anonymous thread import. Site-managed imports use the
-manifest, a named source post, or agreeing GitHub links, in that order. Imports
-without a credit display `Anonymous`. An account's anonymous display setting
-applies to personal listings and reviews. Public labels may be shared across
+The optional `author_source` is `admin` for a correction to this listing,
+`manifest` for an inspected current download's `mod.json` credit, or `github`
+for a repository owner inferred from an anonymous thread import's URLs.
+Site-managed imports use the admin correction, manifest, named source post,
+or agreeing GitHub links, in that order. Imports without a credit display
+`Anonymous`. Corrections persist across releases and leave source posts intact.
+An account's anonymous display setting takes precedence on personal listings
+and reviews. Public labels may be shared across
 listings and accounts. `user_id` identifies the owning account. In listing and
 detail responses, `can_claim: true` means the signed-in browser user can claim
 that thread import. Claiming ties ownership to the user's account ID.

@@ -37,7 +37,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 17
+const schemaVersion = 18
 
 func migrateDB(db *sql.DB) (err error) {
 	// Table rebuilds require foreign_keys to be disabled before the transaction.
@@ -214,6 +214,12 @@ func migrateDB(db *sql.DB) (err error) {
 		if _, err = tx.Exec(schemaV17); err != nil {
 			return err
 		}
+		version = 17
+	}
+	if version == 17 {
+		if _, err = tx.Exec(schemaV18); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("PRAGMA foreign_key_check")
 	if err != nil {
@@ -230,6 +236,15 @@ func migrateDB(db *sql.DB) (err error) {
 	}
 	return tx.Commit()
 }
+
+// Corrections follow the listing across releases without rewriting source posts.
+const schemaV18 = `
+CREATE TABLE IF NOT EXISTS mod_author_overrides (
+ mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,
+ author TEXT NOT NULL CHECK(length(author)>0)
+);
+PRAGMA user_version=18;
+`
 
 // Every original network, subsequent voting network and per-listing browser key
 // resolves to one vote. Its lifetime follows the vote, including listing merges.

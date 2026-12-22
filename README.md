@@ -48,6 +48,11 @@ Signed-in authors can add a mod or edit their listings under **Account → My
 mods**. If a thread import credits your username, open it and choose **Claim
 listing** to manage its description, images, and downloads. [Sign in](https://mods.pones.top/login)
 
+Admins can choose **Edit author** on a listing to correct its public credit.
+The correction stays in place across releases until an admin selects **Use
+automatic credit**. Ownership stays the same. On an unclaimed import, the
+corrected name determines which username can claim it.
+
 ## Working on the code
 
 The site uses Go and SQLite. The binary embeds the HTML, CSS, and JavaScript,

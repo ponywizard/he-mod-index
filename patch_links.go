@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 // Only the game manifest at its install path identifies a package. A ZIP may
@@ -60,10 +59,7 @@ func inspectedPackageManifest(in auditInspection) string {
 		return ""
 	}
 	if json.Unmarshal(fields["author"], &manifest.Author) == nil {
-		manifest.Author = strings.TrimSpace(manifest.Author)
-		if len(manifest.Author) > 100 || strings.ContainsFunc(manifest.Author, func(r rune) bool { return !unicode.IsPrint(r) }) {
-			manifest.Author = ""
-		}
+		manifest.Author = normalizedAuthor(manifest.Author)
 	}
 	// Patch matching needs a numeric version even when author credit is available.
 	var version string
