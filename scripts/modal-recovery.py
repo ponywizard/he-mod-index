@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Modal scene recovery bridge. One durable attempt per artifact/tool version.
 
-Infrastructure ledger reserves $0.10 per image build and $0.01 per sandbox;
-reservations are never refunded automatically. Default and maximum: $15/UTC month.
+Infrastructure ledger reserves $0.10 per image build, $0.01 per recovery VM
+and prepaid compute time for ClamAV. Default and maximum: $15/UTC month.
 No OpenAI key, listing database, or model request is used here.
 """
 import argparse
@@ -19,6 +19,11 @@ import zipfile
 
 GDRE_SHA = '3dc4f1244dda62e41e0c952ac00a69e60e07f3b0d5a211164806bf9d41a54758'
 POLICY = 'gdre-scenes-v1'
+
+# https://modal.com/pricing: 1 CPU + 2 GiB costs $0.00005276/s at the
+# sandbox limits. Prepay at $0.00006250/s, retaining whole-cent accounting.
+SCAN_SECONDS_PER_CENT = 160
+SCAN_TIMEOUTS = {'clamav_scan_40s': 40, 'clamav_scan_150s': 150}
 
 
 def sha(data):
@@ -38,32 +43,64 @@ def save(path, data):
         if os.path.exists(name): os.unlink(name)
 
 
+def prepaid_seconds(rows):
+    # Earlier fixed-price scans, builds and recovery never contribute time.
+    balance = 0
+    for row in rows:
+        if row['kind'] != 'clamav_vm':
+            continue
+        timeout = row['timeout']
+        seconds = row.get('completed_seconds', timeout)
+        if (type(timeout) is not int or timeout not in SCAN_TIMEOUTS.values() or type(seconds) is not int
+                or not 1 <= seconds <= timeout or row['reserved_cents'] not in (0, 1)):
+            raise ValueError('Invalid Modal scan reservation')
+        balance += row['reserved_cents'] * SCAN_SECONDS_PER_CENT
+        if balance < timeout:
+            raise ValueError('Unfunded Modal scan reservation')
+        balance -= seconds
+    return balance
+
+
 def reserve_monthly(path, month, cents, kind, digest, cap):
     """Caller holds the cache-wide lock; reserve before external mutations."""
-    if not 1 <= cap <= 15 or cents <= 0:
+    if type(cents) is not int or not 1 <= cap <= 15 or cents <= 0:
         raise ValueError('Invalid Modal budget reservation')
     ledger = json.loads(path.read_text()) if path.exists() else {}
     rows = ledger.setdefault(month, [])
-    if any(not isinstance(r['reserved_cents'], int) or r['reserved_cents'] < 0 for r in rows):
+    if any(type(r['reserved_cents']) is not int or r['reserved_cents'] < 0 for r in rows):
         raise ValueError('Invalid Modal usage ledger')
-    # Four short, hard-limited scan VMs share a prepaid cent. Old readers still
-    # see the full commitment. Failed dispatches permanently consume their slot.
-    short = kind == 'clamav_scan_40s'
-    if short:
+    timeout = SCAN_TIMEOUTS.get(kind)
+    if kind == 'clamav_vm' or (kind.startswith('clamav_scan_') and not timeout):
+        raise ValueError('Unknown scan timeout')
+    if timeout:
         if cents != 1:
-            raise ValueError('Invalid short scan reservation')
-        for row in reversed(rows):
-            if row['kind'] == kind and row['reserved_cents'] == 1 and 0 < len(row['artifacts']) < 4:
-                row['artifacts'].append(digest)
-                save(path, ledger)
-                return
+            raise ValueError('Invalid scan reservation')
+        # Cover the entire hard timeout before dispatch. Never reduce the
+        # cent total, even when the VM finishes in a fraction of that time.
+        cents = int(prepaid_seconds(rows) < timeout)
     if sum(r['reserved_cents'] for r in rows) + cents > cap * 100:
         raise RuntimeError('Modal monthly cap reached')
     rows.append({'reserved_cents': cents, 'kind': kind, 'artifact': digest,
                  'at': datetime.now(timezone.utc).isoformat()})
-    if short:
-        rows[-1]['artifacts'] = [digest]
+    if timeout:
+        rows[-1].update(kind='clamav_vm', timeout=timeout)
     save(path, ledger)
+    if not timeout:
+        return
+
+    def complete(seconds):
+        # Only the originating invocation may finish its reservation, under
+        # the same lock. No reconciliation on retries or cache hits.
+        if type(seconds) is not int or seconds < 1:
+            raise ValueError('Invalid scan duration')
+        if seconds >= timeout:
+            return
+        if 'completed_seconds' in rows[-1] or json.loads(path.read_text()) != ledger:
+            raise RuntimeError('Modal reservation changed during scan')
+        rows[-1]['completed_seconds'] = seconds
+        save(path, ledger)
+
+    return complete
 
 
 def credentials(path):

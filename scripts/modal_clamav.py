@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
+import time
 
 APP = 'he-mod-index-clamav'
 BASE = 'clamav/clamav-debian@sha256:fdb7129e61eeda80ae2f259c8bacc86d022c5d1de211c72e8a80866fd37c3efc'
@@ -24,8 +25,9 @@ def read_json(path):
 def dispatch_marker(path, details, reserve, cents, kind, digest, save):
     if path.exists():
         raise RuntimeError('Previous Modal attempt held: ' + path.name)
-    reserve(cents, kind, digest)
+    complete = reserve(cents, kind, digest)
     save(path, details)
+    return complete
 
 
 def daily_image(modal, day, directory, reserve, save):
@@ -84,7 +86,7 @@ def scan_package(args, save, credentials, reserve_monthly):
             return
 
         def reserve(cents, kind, identity):
-            reserve_monthly(cache / 'usage.json', utc_now().strftime('%Y-%m'), cents, kind, identity, args.monthly_cap)
+            return reserve_monthly(cache / 'usage.json', utc_now().strftime('%Y-%m'), cents, kind, identity, args.monthly_cap)
 
         credentials(args.env_file)
         import modal
@@ -94,10 +96,11 @@ def scan_package(args, save, credentials, reserve_monthly):
             raise RuntimeError('Previous scan attempt held')
         image = daily_image(modal, day, directory, reserve, save)
         timeout = 40 if size <= 1 << 20 else 150
-        kind = 'clamav_scan_40s' if timeout == 40 else 'clamav_scan_150s'
+        kind = f'clamav_scan_{timeout}s'
         details = {'sha256': digest, 'image_id': image.object_id, 'timeout': timeout}
-        dispatch_marker(marker, details, reserve, 1, kind, digest, save)
+        complete = dispatch_marker(marker, details, reserve, 1, kind, digest, save)
         app = modal.App.lookup(APP, create_if_missing=False)
+        started = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
         sb = modal.Sandbox.create('sleep', str(timeout), app=app, image=image, runtime='vm',
                                   cpu=(1, 1), memory=(2048, 2048), timeout=timeout,
                                   block_network=True, secrets=[], include_oidc_identity_token=False,
@@ -120,7 +123,13 @@ def scan_package(args, save, credentials, reserve_monthly):
             validate_response(response, digest, size)
             save(result, {'image_id': image.object_id, 'scan': response})
         finally:
-            sb.terminate()
+            if type(sb.terminate(wait=True)) is not int:
+                raise RuntimeError('Unconfirmed scanner termination')
             details['terminated'] = True
             save(marker, details)
+        # Only a validated scan and confirmed shutdown reach here. Include
+        # creation, transfers and shutdown, round up and pad by two seconds.
+        elapsed = time.clock_gettime_ns(time.CLOCK_BOOTTIME) - started
+        if elapsed > 0 and complete is not None:
+            complete((elapsed + 999_999_999) // 1_000_000_000 + 2)
         save(args.out, response)
