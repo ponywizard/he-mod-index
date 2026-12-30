@@ -8,6 +8,12 @@ let routeVersion = 0;
 let sort = {key: 'updated_at', direction: -1};
 let filter = '';
 const MODS_PER_PAGE = 10;
+const INDEX_COLUMNS = [
+  [['name', 'Description']],
+  [['upvotes', 'Up', 'Upvotes'], ['rating', 'Net', 'Net score (upvotes minus downvotes)'], ['downvotes', 'Down', 'Downvotes']],
+  [['created_at', 'Added']],
+  [['updated_at', 'Updated']]
+];
 let indexPageNumber = 1;
 let disposeEditor = null;
 let disposeGallery = null;
@@ -187,6 +193,17 @@ function pageLink(page, label, control = '', disabled = false) {
   if (disabled) return `<span${attrs} aria-disabled="true">${label}</span>`;
   return `<a href="${esc(indexURL(page))}" data-index-page="${page}"${attrs}${page === indexPageNumber && !control ? ' aria-current="page"' : ''}>${label}</a>`;
 }
+function indexHeader(options) {
+  const active = options.find(([key]) => key === sort.key);
+  const order = active ? (sort.direction === 1 ? 'ascending' : 'descending') : 'none';
+  const buttons = options.map(([key, label, description]) => {
+    const hint = description ? ` title="${description}" aria-label="Sort by ${description}"` : '';
+    const arrow = key === sort.key ? (sort.direction === 1 ? ' ↑' : ' ↓') : '';
+    return `<button data-sort="${key}"${hint}>${label}${arrow}</button>`;
+  }).join('');
+  if (options.length === 1) return `<th scope="col" aria-sort="${order}">${buttons}</th>`;
+  return `<th scope="col" aria-label="${active?.[2] || 'Votes'}" aria-sort="${order}"><div class="vote-sorts">${buttons}</div></th>`;
+}
 function indexTable() {
   const terms = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filtered = mods.filter(m => terms.every(t => `${m.name} ${m.author} ${m.short_description} ${m.description} ${m.version} ${m.game_version} ${(m.search_aliases || []).join(' ')} ${(m.downloads || []).map(d => d.filename).join(' ')}`.toLowerCase().includes(t)));
@@ -200,7 +217,6 @@ function indexTable() {
       + Array.from({length: pageCount}, (_, i) => pageLink(i + 1, `[${i + 1}]`)).join('')
       + pageLink(indexPageNumber + 1, 'Next', 'next', indexPageNumber === pageCount) + pageLink(pageCount, 'Last', 'last', indexPageNumber === pageCount);
   }
-  const cols = [['name', 'Description'], ['rating', 'Rating'], ['created_at', 'Added'], ['updated_at', 'Updated']];
   const url = indexURL(indexPageNumber);
   history.replaceState({}, '', url);
   const signIn = document.querySelector('#sign-in');
@@ -208,7 +224,7 @@ function indexTable() {
   document.querySelector('#mod-count').textContent = `${filtered.length} / ${mods.length} mods`;
   document.querySelector('#mod-table').innerHTML = `<table class="index">
     <colgroup><col class="index-image"><col><col class="index-rating"><col class="index-date"><col class="index-date"></colgroup>
-    <thead><tr><th scope="col" aria-label="Image"></th>${cols.map(([key, label]) => `<th scope="col" aria-sort="${sort.key === key ? (sort.direction === 1 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${key}">${label}${sort.key === key ? (sort.direction === 1 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead>
+    <thead><tr><th scope="col" aria-label="Image"></th>${INDEX_COLUMNS.map(indexHeader).join('')}</tr></thead>
     <tbody>${visible.length ? visible.map(m => {
       const expanded = expandedMods.has(m.id);
       const version = `${m.version}${m.game_version ? ` · HE ${m.game_version}` : ''}`;
@@ -253,7 +269,7 @@ async function indexPage(current) {
   indexPageNumber = Number.isSafeInteger(page) && page > 0 ? page : 1;
   filter = query.get('q') || '';
   const key = query.get('sort');
-  sort = {key: ['name', 'rating', 'created_at', 'updated_at'].includes(key) ? key : 'updated_at', direction: query.get('dir') === 'asc' ? 1 : query.get('dir') === 'desc' ? -1 : key === 'name' ? 1 : -1};
+  sort = {key: INDEX_COLUMNS.flat().some(([field]) => field === key) ? key : 'updated_at', direction: query.get('dir') === 'asc' ? 1 : query.get('dir') === 'desc' ? -1 : key === 'name' ? 1 : -1};
   const loaded = await api('/api/mods'); if (current !== routeVersion) return; mods = loaded;
   view.innerHTML = `<div class="toolbar"><label for="filter">Filter</label><input id="filter" type="search" placeholder="Name, author, description…" value="${esc(filter)}" autocomplete="off"><span class="count" id="mod-count" role="status"></span></div><nav class="pagination" data-pagination aria-label="Mod pages"></nav><div class="scroll" id="mod-table"></div><nav class="pagination" data-pagination aria-label="Mod pages at bottom"></nav>`;
   document.querySelector('#filter').addEventListener('input', event => {filter = event.target.value; indexPageNumber = 1; indexTable();});
@@ -676,7 +692,13 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('button'); if (!button) return;
   try {
     if (button.id === 'logout') {await api('/api/logout', {method: 'POST'}); await refreshSession(); navigate('/');}
-    if (button.dataset.sort) {sort = {key: button.dataset.sort, direction: sort.key === button.dataset.sort ? -sort.direction : (button.dataset.sort === 'name' ? 1 : -1)}; indexPageNumber = 1; indexTable();}
+    if (button.dataset.sort) {
+      const key = button.dataset.sort;
+      sort = {key, direction: sort.key === key ? -sort.direction : (key === 'name' ? 1 : -1)};
+      indexPageNumber = 1;
+      indexTable();
+      view.querySelector(`[data-sort="${key}"]`).focus({preventScroll: true});
+    }
     if (button.dataset.expandMod) {
       const id = Number(button.dataset.expandMod);
       if (expandedMods.has(id)) expandedMods.delete(id); else expandedMods.add(id);

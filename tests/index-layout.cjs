@@ -189,7 +189,7 @@ async function screenshot(name) {
   await until("document.querySelector('[data-index-mod=\"4\"] .thumbnail').naturalWidth === 256");
   assert.equal(await evaluate("document.querySelector('[data-index-mod=\"4\"] .thumbnail').getAttribute('src')"), '/default-mod.png');
   assert.equal(await evaluate("document.querySelector('[data-index-mod=\"3\"] .thumbnail').getAttribute('src')"), '/uploads/test.jpg');
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('thead button')].map(el => el.textContent.replace(/[ ↑↓]/g, ''))"), ['Description', 'Rating', 'Added', 'Updated']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('thead button')].map(el => el.textContent)"), ['Description', 'Up', 'Net', 'Down', 'Added', 'Updated ↓']);
   assert.equal(await evaluate("document.querySelector('thead th').textContent"), '');
   assert.equal(await evaluate("document.querySelectorAll('.mod-image-cell .mod-name').length"), 0);
   assert.equal(await evaluate("document.querySelectorAll('.description-cell .mod-name').length"), 4);
@@ -251,8 +251,24 @@ async function screenshot(name) {
   await evaluate("document.querySelector('[data-expand-mod=\"2\"]').click()");
   await evaluate("document.querySelector('[data-sort=\"name\"]').click()");
   assert.equal(await evaluate("document.querySelector('tbody tr').dataset.indexMod"), '2');
-  await evaluate("document.querySelector('[data-sort=\"rating\"]').click()");
-  assert.equal(await evaluate("document.querySelector('tbody tr').dataset.indexMod"), '1');
+  const voteAlignment = `(() => {
+    const center = el => el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2;
+    const headers = [...document.querySelectorAll('.vote-sorts button')].map(center);
+    return headers.length === 3 && [...document.querySelectorAll('.votes')].every(row =>
+      [...row.children].every((el, i) => Math.abs(center(el) - headers[i]) < 1));
+  })()`;
+  const rowIDs = "[...document.querySelectorAll('[data-index-mod]')].map(row => Number(row.dataset.indexMod))";
+  for (const [key, label, descending] of [['upvotes', 'Up', [1, 3, 4, 2]], ['downvotes', 'Down', [1, 3, 2, 4]], ['rating', 'Net', [1, 4, 3, 2]]]) {
+    for (const [dir, arrow, order] of [['desc', '↓', descending], ['asc', '↑', [...descending].reverse()]]) {
+      await evaluate(`document.querySelector('[data-sort=${key}]').click()`);
+      assert.deepEqual(await evaluate(rowIDs), order);
+      assert.equal(await evaluate('location.search'), `?sort=${key}&dir=${dir}`);
+      assert.equal(await evaluate('document.activeElement.textContent'), `${label} ${arrow}`);
+      assert.equal(await evaluate("document.activeElement.closest('th').getAttribute('aria-sort')"), dir === 'desc' ? 'descending' : 'ascending');
+      assert.equal(await evaluate(voteAlignment), true);
+    }
+  }
+  await screenshot('vote-sorting.png');
   await evaluate("{const input = document.querySelector('#filter'); input.value = 'unique-search-word'; input.dispatchEvent(new Event('input'));}");
   assert.equal(await evaluate("document.querySelectorAll('[data-index-mod]').length"), 1);
   await evaluate("document.querySelector('#filter').value = ''; document.querySelector('#filter').dispatchEvent(new Event('input'))");
@@ -262,6 +278,7 @@ async function screenshot(name) {
   const mobile = await evaluate("({page: document.documentElement.scrollWidth, width: innerWidth, table: document.querySelector('#mod-table').scrollWidth, container: document.querySelector('#mod-table').clientWidth, heights: [...document.querySelectorAll('[data-index-mod]')].map(row => row.getBoundingClientRect().height)})");
   assert(mobile.page <= mobile.width + 1, `Page overflows on mobile: ${JSON.stringify(mobile)}`);
   assert(mobile.table > mobile.container, 'Table does not scroll independently on mobile');
+  assert.equal(await evaluate(voteAlignment), true);
   assert(Math.max(...mobile.heights) - Math.min(...mobile.heights) < 1, `Mobile description expanded rows: ${mobile.heights}`);
   await screenshot('index-mobile.png');
   await evaluate("document.querySelector('a.mod-name[href=\"/mod/4\"]').click()");
@@ -496,6 +513,12 @@ async function screenshot(name) {
   assert.equal(await evaluate("document.querySelector('[aria-current=page]').textContent"), '[1]');
   await evaluate("document.querySelector('[data-index-page=\"2\"]').click()");
   assert.equal(await evaluate("document.querySelectorAll('[data-index-mod]').length"), 10);
+  await evaluate("document.querySelector('[data-sort=downvotes]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-page-control=next]').getAttribute('href')"), '/?page=2&sort=downvotes&dir=desc');
+  assert.equal(await evaluate("document.querySelector('[data-index-mod]').dataset.indexMod"), '1');
+  await evaluate("navigate('/?page=2&sort=upvotes&dir=asc')");
+  await until("document.querySelector('[data-sort=upvotes]')?.textContent === 'Up ↑'");
+  assert.equal(await evaluate("document.querySelector('[data-pagination] [aria-current=page]').textContent"), '[2]');
   await evaluate("document.querySelector('[data-sort=name]').click()");
   assert.equal(await evaluate("document.querySelector('[data-pagination] [aria-current=page]').textContent"), '[1]');
   assert.equal(await evaluate("document.querySelector('[data-index-mod]').dataset.indexMod"), '2');

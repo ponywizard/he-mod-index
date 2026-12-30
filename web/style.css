@@ -4,8 +4,9 @@
 
 /* Reserve a compact row beside the thumbnail; expand post text on request. */
 table.index{min-width:840px}
-.index-image{width:120px}.index-rating{width:100px}.index-date{width:116px}
-.index .votes{width:max-content}
+.index-image{width:120px}.index-rating{width:194px}.index-date{width:116px}
+.index .votes,.vote-sorts{display:grid;grid-template-columns:1fr .75fr 1fr;gap:5px}
+.index th button{min-height:25px}
 .image-content{height:140px}
 .name-heading{display:flex;align-items:baseline;min-width:0;flex-shrink:0}
 .name-heading .mod-name{display:block;min-width:0;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:20px}
